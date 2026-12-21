@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {plan,family,readHealth,report} from './health.mjs'
-import {authorize,session} from './session.mjs'
+import {authorize,session,connect,paired,prepareCloud} from './session.mjs'
 
 const now = new Date(2026,0,1,0,15)
 const p = plan({days:3},now)
@@ -81,11 +81,12 @@ test('no reads without consent, preview exact report and suppress refusals',asyn
 })
 
 test('browser callback binds to loopback, rejects wrong state and checks PKCE, scope and linkage without contacting Google',async()=>{
-  let challenge, checked = false
+  let challenge, checked = false, offline = false
   const open = async url=>{
     const q = url.searchParams
     assert.equal(url.origin,'https://accounts.google.com')
-    assert.equal(q.get('access_type'),'online')
+    assert.equal(q.get('access_type'),offline?'offline':'online')
+    assert.equal(q.get('prompt'),offline?'select_account consent':'select_account')
     assert.equal(q.get('scope'),p.scopes.join(' '))
     assert.equal(q.get('code_challenge_method'),'S256')
     challenge = q.get('code_challenge')
@@ -101,7 +102,7 @@ test('browser callback binds to loopback, rejects wrong state and checks PKCE, s
     if (url==='https://oauth2.googleapis.com/token') {
       assert.equal(options.body.get('code'),'testcode')
       assert.equal(createHash('sha256').update(options.body.get('code_verifier')).digest('base64url'),challenge)
-      return json({access_token:'temporary',expires_in:3600,scope:p.scopes.join(' '),refresh_token:'never-save'})
+      return json({access_token:'temporary',expires_in:3600,scope:p.scopes.join(' '),refresh_token:'fake-refresh'})
     }
     assert.equal(url,'https://health.googleapis.com/v4/users/me/identity')
     checked=true
@@ -112,6 +113,11 @@ test('browser callback binds to loopback, rejects wrong state and checks PKCE, s
   assert.equal(checked,true)
   assert.ok(result.until<=Date.now()+900000)
   assert.deepEqual(Object.keys(result),['token','until'])
+  offline=true
+  checked=false
+  const saved = await authorize({client_id:'fake',client_secret:'mock'},p.scopes,signal,open,mock,true)
+  assert.deepEqual(saved,{token:'temporary',refresh:'fake-refresh'})
+  assert.equal(checked,true)
 })
 
 test('stdio protocol discovery, legacy handshake, tool list, call and argument blocking',()=>{
@@ -188,4 +194,80 @@ test('live check returns only status and keeps the report in the local dialog',a
   assert.equal(await empty(p,signal),'Google Health connected. No wearable records for these days.')
   const partial = session('mock',null,{...options,read:async()=>[{date:'2026-01-01',steps:0,sleepMinutes:null}]})
   assert.equal(await partial(p,signal),'Google Health connected. Wearable records received for one metric.')
+})
+
+test('paired mode requires separate consent, renews access and keeps tokens out of reports',async t=>{
+  const {mkdtemp,rm,writeFile} = await import('node:fs/promises')
+  const {tmpdir} = await import('node:os')
+  const dir = await mkdtemp(tmpdir()+'/fitbit-test-')
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const path = dir+'/client.json'
+  const client = {client_id:'example.apps.googleusercontent.com',client_secret:'fake-client-value'}
+  await writeFile(path,JSON.stringify({installed:client,ignored:'other'}))
+  const rows = [{date:'2026-01-01',steps:6710,sleepMinutes:426}]
+  let refresh, decisions=[false,true,false,true,true]
+  const options = {
+    ask:async()=>decisions.shift(),
+    auth:async(c,scopes,sig,open,request,offline)=>{
+      assert.deepEqual(c,client)
+      assert.equal(offline,true)
+      return {token:'temporary',refresh:'fake-refresh'}
+    },
+    store:async(id,action,value)=>{
+      assert.equal(id,client.client_id)
+      if (action==='save') refresh=value
+      else return refresh
+    },
+    read:async()=>rows,
+    request:async(url,options)=>{
+      assert.equal(url,'https://oauth2.googleapis.com/token')
+      assert.equal(options.redirect,'error')
+      assert.equal(options.body.get('refresh_token'),'fake-refresh')
+      assert.equal(options.body.get('grant_type'),'refresh_token')
+      return json({access_token:'temporary',scope:p.scopes.join(' ')})
+    }
+  }
+  await assert.rejects(connect(path,p,signal,options),/cancelled/)
+  await assert.rejects(connect(path,p,signal,options),/No new access/)
+  assert.equal(refresh,undefined)
+  assert.doesNotMatch(await connect(path,p,signal,options),/6710|426|fake-/)
+  assert.equal(refresh,'fake-refresh')
+  assert.equal(await paired(path,options)(p,signal),report(p,rows))
+  assert.equal(refresh,'fake-refresh')
+  for (const changed of [undefined,'another-account']) {
+    for (const rotated of [false,true]) {
+      refresh='fake-refresh'
+      const run = paired(path,{...options,request:async(...args)=>{
+        refresh=changed
+        return rotated ? json({access_token:'temporary',refresh_token:'rotated'}) : options.request(...args)
+      }})
+      await assert.rejects(run(p,signal),/Run connect|Reconnect Google Health/)
+      assert.equal(refresh,changed)
+    }
+  }
+  for (const denied of [new Response('private',{status:400}),json({access_token:'bad',scope:'wrong'})]) {
+    const run = paired(path,{...options,request:async()=>denied,read:assert.fail})
+    await assert.rejects(run(p,signal),e=>e.message.includes('Reconnect Google Health') && !e.message.includes('private'))
+  }
+})
+
+test('cloud setup needs explicit consent and a new owner-only file, independent of Keychain',async t=>{
+  const {mkdtemp,rm,writeFile,readFile,stat}=await import('node:fs/promises')
+  const {tmpdir}=await import('node:os')
+  const dir=await mkdtemp(tmpdir()+'/fitbit-cloud-test-')
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const input=dir+'/client.json',output=dir+'/grant.json'
+  const client={client_id:'test.apps.googleusercontent.com',client_secret:'dummy'}
+  await writeFile(input,JSON.stringify({installed:client}))
+  await assert.rejects(prepareCloud(input,output,p.scopes,signal,{ask:async()=>false,auth:assert.fail}),/cancelled/)
+  await assert.rejects(stat(output),{code:'ENOENT'})
+  const options={ask:async()=>true,auth:async(c,scopes,sig,open,request,offline)=>{
+    assert.equal(offline,true)
+    assert.deepEqual(scopes,p.scopes)
+    return {token:'temporary',refresh:'test-value'}
+  }}
+  await prepareCloud(input,output,p.scopes,signal,options)
+  assert.deepEqual(JSON.parse(await readFile(output)),{...client,refresh_token:'test-value'})
+  assert.equal((await stat(output)).mode&0o777,0o600)
+  await assert.rejects(prepareCloud(input,output,p.scopes,signal,options),{code:'EEXIST'})
 })

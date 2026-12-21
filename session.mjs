@@ -3,8 +3,8 @@ import {promisify} from 'node:util'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {randomBytes, createHash} from 'node:crypto'
-import {readFile} from 'node:fs/promises'
-import {BridgeError,readHealth,report} from './health.mjs'
+import {readFile,writeFile} from 'node:fs/promises'
+import {BridgeError,readHealth,report,readWithGrant} from './health.mjs'
 
 const run = promisify(execFile)
 const random = () => randomBytes(32).toString('base64url')
@@ -23,11 +23,11 @@ async function confirm(message,button,signal) {
   try { return (await result).stdout.trim() === button } catch { return false }
 }
 
-export async function authorize(client,scopes,signal,open = launch,request = fetch) {
+export async function authorize(client,scopes,signal,open = launch,request = fetch,offline = false) {
   const {client_id,client_secret} = client
   const state = random(), verifier = random()
   const challenge = createHash('sha256').update(verifier).digest('base64url')
-  const timeout = AbortSignal.any([signal,AbortSignal.timeout(180000)])
+  const timeout = AbortSignal.any([signal,AbortSignal.timeout(300000)])
   const server = createServer()
   let redirect_uri, code
   try {
@@ -38,7 +38,7 @@ export async function authorize(client,scopes,signal,open = launch,request = fet
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth')
     url.search = new URLSearchParams({client_id,redirect_uri,scope:scopes.join(' '),
       state,code_challenge:challenge,code_challenge_method:'S256',response_type:'code',
-      access_type:'online',prompt:'select_account'})
+      access_type:offline?'offline':'online',prompt:offline?'select_account consent':'select_account'})
     const callback = new Promise((resolve,reject) => {
       server.on('request',(req,res)=>{
         res.setHeader('Cache-Control','no-store')
@@ -66,17 +66,25 @@ export async function authorize(client,scopes,signal,open = launch,request = fet
     throw new BridgeError('Required read permission missing.')
   const check = await request('https://health.googleapis.com/v4/users/me/identity',{
     redirect:'error',signal:timeout,headers:{Authorization:'Bearer '+data.access_token}})
-  if (!check.ok) throw new BridgeError('Google Health profile check failed. Check API access and sign in to Google Health first.')
+  if (!check.ok) throw new BridgeError('Google Health profile check failed (HTTP '+check.status+'). Check API access and sign in to Google Health first.')
   await check.body?.cancel()
+  if (offline) {
+    if (!data.refresh_token) throw new BridgeError('Google did not grant offline access. Run connect again.')
+    return {token:data.access_token,refresh:data.refresh_token}
+  }
   return {token:data.access_token,until:Date.now()+Math.min(900,Math.max(0,Number(data.expires_in)-60))*1000}
 }
 
-async function login(path,scopes,signal) {
+async function desktopClient(path) {
   let client
   try { client = JSON.parse(await readFile(path,'utf8')).installed } catch {}
-  if (!client?.client_id?.endsWith('.apps.googleusercontent.com') || !client.client_secret)
+  if (!/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(client?.client_id) || !client.client_secret)
     throw new BridgeError('Provide a valid Google Desktop OAuth client JSON file.')
-  return authorize(client,scopes,signal)
+  return {client_id:client.client_id,client_secret:client.client_secret}
+}
+
+async function login(path,scopes,signal) {
+  return authorize(await desktopClient(path),scopes,signal)
 }
 
 export function session(path,recipient,{ask=confirm,auth=login,read=readHealth,check=false}={}) {
@@ -106,9 +114,7 @@ export function session(path,recipient,{ask=confirm,auth=login,read=readHealth,c
     if (check) {
       if (!await ask('Compare a completed day with the wearable in Google Health.\n\n'+output,'Done',signal))
         throw new BridgeError('Local check cancelled.')
-      const count = ['steps','sleepMinutes'].filter(key=>rows.some(row=>row[key]!=null)).length
-      if (!count) return 'Google Health connected. No wearable records for these days.'
-      return 'Google Health connected. Wearable records received for '+(count===2?'both metrics.':'one metric.')
+      return availability(rows)
     }
     if (recipient) {
       const notice = 'Send this report to '+recipient+' through the calling app? It may remain in chat history. '+
@@ -118,4 +124,85 @@ export function session(path,recipient,{ask=confirm,auth=login,read=readHealth,c
     signal.throwIfAborted()
     return output
   }
+}
+
+// Use stdin for credential writes. The security CLI's interactive parser
+// needs single-line values, so encode the opaque token before sending it.
+export async function keychain(id,action,value) {
+  const key = ['-s','fitbit-air-local-mcp','-a',id]
+  const security = '/usr/bin/security'
+  try {
+    if (action==='delete') {
+      await run(security,['delete-generic-password',...key])
+      return
+    }
+    if (action==='save') {
+      const data = Buffer.from(value).toString('base64url')
+      if (!/^[a-zA-Z0-9_.-]+$/.test(id) || !data) throw new Error()
+      const child = run(security,['-i'])
+      child.child.stdin.on('error',()=>{})
+      child.child.stdin.end('add-generic-password -U '+key.join(' ')+' -w '+data+'\n')
+      await child
+    }
+    const {stdout} = await run(security,['find-generic-password',...key,'-w'])
+    const token = Buffer.from(stdout.trim(),'base64url').toString()
+    if (!token || (action==='save' && value!==token)) throw new Error()
+    if (action==='get') return token
+  } catch {
+    throw new BridgeError('Keychain '+action+' failed. Check the login keychain and run connect on your Mac.')
+  }
+}
+
+export async function connect(path,p,signal,{ask=confirm,auth=authorize,store=keychain,read=readHealth}={}) {
+  const client = await desktopClient(path)
+  const notice = 'Allow ongoing read access from ChatGPT Codex and Claude Cowork?\n\n'+
+    'Google Health activity and sleep permissions let this Mac fetch daily wearable steps and sleep. '+
+    'Each configured client can send up to 14 days per request to its provider without another Mac prompt. '+
+    'Repeated calls are possible. Only enable this on a trusted Mac.\n\n'+
+    'A refresh token stays in macOS Keychain. Run disconnect to remove it. '+
+    'Fitbit Air Local MCP follows Google Health Limited Use restrictions. See the privacy notice in README.'
+  if (!await ask(notice,'Connect',signal)) throw new BridgeError('Connection cancelled.')
+  const {token,refresh} = await auth(client,p.scopes,signal,launch,fetch,true)
+  const rows = await read(p,token,fetch,signal)
+  if (!await ask('Compare a completed day with Google Health. Save access for both apps?\n\n'+report(p,rows),'Save access',signal))
+    throw new BridgeError('No new access saved.')
+  signal.throwIfAborted()
+  await store(client.client_id,'save',refresh)
+  return 'Keychain connected. '+availability(rows)
+}
+
+// Obtain a fresh grant. Never copy a saved Mac credential into the cloud setup.
+export async function prepareCloud(path,output,scopes,signal,{ask=confirm,auth=authorize}={}) {
+  const client=await desktopClient(path)
+  const message='Create a private Google Health grant file for Cloud Run?\n\n'+
+    'This grants ongoing access to activity and sleep. Anyone with the file can read these categories. '+
+    'If deployed, the server will share wearable reports with anyone holding a bridge key. '+
+    'Keep the file outside synced folders and remove it after storing it in Secret Manager. '+
+    'This step signs in to Google and writes a local file only.\n\nDestination: '+output
+  if (!await ask(message,'Create grant',signal)) throw new BridgeError('Grant cancelled.')
+  const {refresh}=await auth(client,scopes,signal,launch,fetch,true)
+  signal.throwIfAborted()
+  await writeFile(output,JSON.stringify({...client,refresh_token:refresh}),{mode:0o600,flag:'wx'})
+}
+
+export async function disconnect(path) {
+  await keychain((await desktopClient(path)).client_id,'delete')
+}
+
+export function paired(path,{request=fetch,store=keychain,read=readHealth}={}) {
+  return async (p,signal)=>{
+    const client = await desktopClient(path)
+    const refresh_token = await store(client.client_id,'get')
+    const rows = await readWithGrant(p,client,refresh_token,signal,request,read)
+    if (await store(client.client_id,'get')!==refresh_token)
+      throw new BridgeError('Connection changed. Run connect again if needed.')
+    signal.throwIfAborted()
+    return report(p,rows)
+  }
+}
+
+function availability(rows) {
+  const count = ['steps','sleepMinutes'].filter(key=>rows.some(row=>row[key]!=null)).length
+  if (!count) return 'Google Health connected. No wearable records for these days.'
+  return 'Google Health connected. Wearable records received for '+(count===2?'both metrics.':'one metric.')
 }

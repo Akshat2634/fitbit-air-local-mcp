@@ -1,0 +1,51 @@
+import {BridgeError,plan} from './health.mjs'
+
+const info = {name:'fitbit-air-local-mcp',version:'0.1.0'}
+export const legacy = ['2025-11-25','2025-06-18','2025-03-26','2024-11-05']
+export const current = '2026-07-28'
+const capabilities = {tools:{}}
+const tool = {
+  name:'google_wearable_summary',
+  description:'On explicit request, fetch daily steps and/or sleep minutes from Google Health for Google and Fitbit wearables. Includes naps. Other Google wearables may contribute. Never merge with Apple Health. Ask before retrying.',
+  annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},
+  inputSchema:{type:'object',additionalProperties:false,properties:{
+    metric:{type:'string',enum:['steps','sleep','both'],default:'both'},
+    days:{type:'integer',minimum:1,maximum:14,default:7},
+    includeToday:{type:'boolean',default:true,description:'False ends the report yesterday in the configured time zone.'}
+  }}
+}
+export const safe = e => e instanceof BridgeError ? e.message : 'Request failed. Check sign-in, local permissions and network access.'
+
+export async function dispatch(req,read,signal,demo=false) {
+  const respond = msg => ({jsonrpc:'2.0',...msg})
+  const {id,method,params={}} = req ?? {}
+  const error = (code,message,data) => respond({id:id ?? null,error:{code,message,data}})
+  if (req?.jsonrpc!=='2.0' || typeof method!=='string' || !params || typeof params!=='object' || Array.isArray(params) ||
+      (id!==undefined && typeof id!=='string' && !Number.isSafeInteger(id)))
+    return {jsonrpc:'2.0',id:null,error:{code:-32600,message:'Invalid request'}}
+  if (id===undefined) return
+  const version = params._meta?.['io.modelcontextprotocol/protocolVersion']
+  if (version && version!==current && !legacy.includes(version))
+    return error(-32022,'Unsupported protocol version',{supported:[current,...legacy],requested:version})
+  const ok = result=>respond({id,result})
+  const complete = result=>ok(version===current ? {resultType:'complete',...result}:result)
+  if (method==='initialize') return ok({serverInfo:info,capabilities,
+    protocolVersion:legacy.includes(params.protocolVersion) ? params.protocolVersion : legacy[0]})
+  if (method==='server/discover') return ok({resultType:'complete',capabilities,supportedVersions:[current],
+    _meta:{'io.modelcontextprotocol/serverInfo':info}})
+  if (method==='ping') return ok({})
+  if (method==='tools/list') return complete({tools:[demo ?
+    {...tool,description:'Synthetic example only. No access to personal data.',annotations:{readOnlyHint:true,openWorldHint:false}}:tool]})
+  if (method!=='tools/call') return error(-32601,'Method not found')
+  if (params.name!==tool.name) return error(-32602,'Unknown tool')
+  const result = (text,isError=false)=>complete({content:[{type:'text',text}],isError})
+  let query
+  try { query = plan(params.arguments) }
+  catch (e) { return result(safe(e),true) }
+  try {
+    const value = await read(query,signal)
+    if (!signal.aborted) return result(value)
+  } catch (e) {
+    if (!signal.aborted) return result(safe(e),true)
+  }
+}

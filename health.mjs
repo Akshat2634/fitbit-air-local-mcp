@@ -19,7 +19,7 @@ export function plan(args = {}, now = new Date()) {
   if (!Number.isInteger(days) || days < 1 || days > 14 ||
       !['steps','sleep','both'].includes(metric) || typeof includeToday !== 'boolean')
     throw new BridgeError('Choose steps, sleep or both, and 1 to 14 days.')
-  // Anchor today to the Mac calendar. Date-only arithmetic must survive DST.
+  // Anchor today to the local calendar. Date-only arithmetic must survive DST.
   const today = iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
   const end = shift(today, includeToday ? 1 : 0)
   const dates = Array.from({length:days}, (_,i) => shift(end, i-days))
@@ -129,4 +129,19 @@ export function demoReport(p) {
   return report(p,p.dates.map((date,i)=>({date,
     ...(p.steps && {steps:i===2 ? null : 4800+(i*1731)%6500}),
     ...(p.sleep && {sleepMinutes:370+(i*47)%125})})),true)
+}
+
+export async function readWithGrant(p,client,refresh_token,signal,request=fetch,read=readHealth) {
+  const response = await request('https://oauth2.googleapis.com/token',{
+    method:'POST',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),
+    body:new URLSearchParams({...client,refresh_token,grant_type:'refresh_token'})
+  })
+  if (!response.ok) throw new BridgeError('Google access expired or unavailable. Reconnect Google Health.')
+  const data = await response.json()
+  if (!data.access_token || (data.scope && !p.scopes.every(s=>data.scope.split(' ').includes(s))))
+    throw new BridgeError('Missing Google Health permission. Reconnect Google Health.')
+  // A read may never replace credentials, even during a token rotation.
+  if (data.refresh_token && data.refresh_token!==refresh_token)
+    throw new BridgeError('Google rotated the credential. Reconnect Google Health.')
+  return read(p,data.access_token,request,signal)
 }

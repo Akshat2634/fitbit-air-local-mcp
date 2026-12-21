@@ -1,0 +1,91 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {once} from 'node:events'
+import {createHash,randomBytes} from 'node:crypto'
+import {spawnSync} from 'node:child_process'
+import {cloudServer} from './cloud.mjs'
+import {current} from './mcp.mjs'
+
+const keys=[randomBytes(32).toString('hex'),randomBytes(32).toString('hex')]
+const env={
+  CLOUD_GRANT:JSON.stringify({client_id:'fake.apps.googleusercontent.com',client_secret:'dummy',refresh_token:'example'}),
+  MCP_KEY_HASHES:keys.map(k=>createHash('sha256').update(k).digest('hex')).join(':')
+}
+const rpc=(method,params={})=>({jsonrpc:'2.0',method,params,id:1})
+const name='google_wearable_summary'
+const call=rpc('tools/call',{name,arguments:{days:1,metric:'steps',includeToday:false}})
+async function setup(t,request) {
+  const server=cloudServer(env,request)
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>server.close())
+  return (msg=call,headers={},path='/mcp',method='POST')=>fetch('http://127.0.0.1:'+server.address().port+path,{
+    method,headers:{authorization:'Bearer '+keys[0],'content-type':'application/json',...headers},
+    body:method==='GET'?undefined:typeof msg==='string'?msg:JSON.stringify(msg)
+  })
+}
+
+test('startup fails closed without valid secrets or bearer digests',()=>{
+  for (const bad of [{CLOUD_GRANT:'bad'},{CLOUD_GRANT:'{}'},{MCP_KEY_HASHES:''},{MCP_KEY_HASHES:'a'.repeat(63)}])
+    assert.throws(()=>cloudServer({...env,...bad}),/Missing or invalid/)
+})
+
+test('HTTP rejects bad credentials, origin, payload and protocol before any Google request',async t=>{
+  let calls=0
+  const send=await setup(t,()=>{calls++;throw Error()})
+  for (const [status,...args] of [
+    [401,call,{authorization:''}],[401,call,{authorization:'Bearer '+'1'.repeat(64)}],
+    [403,call,{origin:'https://other.example'}],[404,call,{},'/mcp?key=fake'],
+    [405,call,{},'/mcp','GET'],[415,call,{'content-type':'text/plain'}],
+    [413,'x'.repeat(16385)],[400,'{'],[400,[]],[400,call,{'mcp-protocol-version':'bad'}],
+    [400,call,{'mcp-protocol-version':current}]
+  ]) {
+    const res=await send(...args)
+    assert.equal(res.status,status)
+    assert.equal(res.headers.get('cache-control'),'no-store')
+    assert.doesNotMatch(await res.text(),/dummy|example|Bearer/)
+  }
+  const invalid=await send(rpc('tools/call',{name,arguments:{days:15}}))
+  assert.equal((await invalid.json()).result.isError,true)
+  assert.equal(calls,0)
+})
+
+test('stateless HTTP supports two client keys, handshake, notifications, discovery and filtered reads',async t=>{
+  let calls=0
+  const send=await setup(t,async(url,options)=>{
+    calls++
+    if (url==='https://oauth2.googleapis.com/token') {
+      assert.equal(options.body.get('refresh_token'),'example')
+      return Response.json({access_token:'temporary'})
+    }
+    assert.equal(url.origin,'https://health.googleapis.com')
+    assert.equal(options.headers.Authorization,'Bearer temporary')
+    const body=JSON.parse(options.body)
+    assert.equal(body.dataSourceFamily,'users/me/dataSourceFamilies/google-wearables')
+    return Response.json({rollupDataPoints:[{civilStartTime:body.range.start,steps:{countSum:'345'}}]})
+  })
+  const init=await send(rpc('initialize',{protocolVersion:'2025-11-25'}))
+  assert.equal((await init.json()).result.protocolVersion,'2025-11-25')
+  assert.equal((await send({jsonrpc:'2.0',method:'notifications/initialized'})).status,202)
+  const list=await send(rpc('tools/list'),{authorization:'Bearer '+keys[1]})
+  assert.equal((await list.json()).result.tools[0].name,name)
+  const headers={'mcp-protocol-version':current,'mcp-method':'server/discover'}
+  const _meta={'io.modelcontextprotocol/protocolVersion':current}
+  const discover=await send(rpc('server/discover',{_meta}),headers)
+  assert.deepEqual((await discover.json()).result.supportedVersions,[current])
+  const query=rpc('tools/call',{...call.params,_meta})
+  assert.equal((await send(query,headers)).status,400)
+  const result=await send(query,{...headers,'mcp-method':'tools/call','mcp-name':name})
+  const text=(await result.json()).result.content[0].text
+  assert.match(text,/345/)
+  assert.doesNotMatch(text,/dummy|temporary|example|Sleep/)
+  assert.equal(calls,2)
+})
+
+test('Cloud Run calendar follows TZ across the UTC day boundary',()=>{
+  for (const [TZ,expected] of [['UTC','2026-12-20'],['Asia/Kolkata','2026-12-21']]) {
+    const code="import {plan} from './health.mjs'; console.log(plan({days:1,includeToday:false},new Date('2026-12-21T19:00:00Z')).start)"
+    const result=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:new URL('.',import.meta.url),env:{TZ},encoding:'utf8'})
+    assert.equal(result.stdout.trim(),expected)
+  }
+})
