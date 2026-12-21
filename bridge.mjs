@@ -6,7 +6,7 @@ import {dispatch,safe} from './mcp.mjs'
 import {session,connect,disconnect,paired,prepareCloud} from './session.mjs'
 
 const script = fileURLToPath(import.meta.url)
-function serve(read,demo) {
+function serve(read,demo,offline) {
   const input = createInterface({input:process.stdin,crlfDelay:Infinity})
   let active
   input.on('close',()=>active?.controller.abort())
@@ -21,8 +21,8 @@ function serve(read,demo) {
     const reply = await dispatch(req,async (query,signal)=>{
       if (active) throw new BridgeError('Another request is in progress.')
       active = {id:req.id,controller}
-      try { return await read(query,signal) } finally { active = undefined }
-    },controller.signal,demo)
+      try { return await (query.saved ? offline(query) : read(query,signal)) } finally { active = undefined }
+    },controller.signal,demo,Boolean(offline))
     if (reply && !controller.signal.aborted) process.stdout.write(JSON.stringify(reply)+'\n')
   })
 }
@@ -49,7 +49,10 @@ try {
   } else if (mode==='disconnect' && option) {
     await disconnect(resolve(option))
     console.log('Keychain entry removed. You can also revoke access at https://myaccount.google.com/connections')
-  } else if (mode==='paired' && clients.has(option) && file) serve(paired(resolve(file)),false)
+  } else if (mode==='paired' && clients.has(option) && file) {
+    const {loadOffline,savedReport}=await import('./offline.mjs')
+    serve(paired(resolve(file)),false,async q=>savedReport(await loadOffline(resolve(file)),q.saved,q.days))
+  }
   else if (mode==='check' && option) {
     const check = session(resolve(option),null,{check:true})
     console.log(await check(plan({days:7}),new AbortController().signal))

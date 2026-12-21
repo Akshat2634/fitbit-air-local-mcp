@@ -2,7 +2,26 @@
 
 Ask about Fitbit Air activity, workouts, sleep, fitness, heart rate and recovery from Google Health in Claude or OpenAI clients. The bridge reads on demand, filters to Google and Fitbit wearables, and leaves Apple Health and Android Health Connect alone. It runs on Node.js 22+ with no npm packages, database, background sync or AI API key of its own.
 
-## Use it from a phone
+## Offline on Mac and iPhone
+
+Install the paired bridge below first. The optional Mac viewer requires macOS 26+, the matching Xcode Command Line Tools and Node in /opt/homebrew/bin or /usr/local/bin. The phone export uses ReportLab, pypdf and cryptography in /usr/bin/python3. The MCP bridge itself needs only Node.
+
+```sh
+bash build-mac.sh
+open "Fitbit Air Offline.app"
+# Optional phone support, if these Python packages are missing
+/usr/bin/python3 -m pip install --user reportlab pypdf cryptography
+/usr/bin/python3 -B -m unittest test_phone
+```
+
+The build runs the dashboard calculation tests and signs the app locally. Keep the app and installed bridge on the same Mac.
+
+1. Choose **Sync online** to replace the encrypted snapshot with the previous 14 complete dates from all seven report groups. This saves sensitive data, including available sensor samples and rhythm events, on this Mac and makes saved reports readable by paired clients. A failed download leaves the previous snapshot intact. Refresh manually after Fitbit syncs. The Mac can reopen the saved data without internet with the same Keychain entry.
+2. Select a measure, calculation and number of saved days. Averages skip missing days. Latest means the most recent reading in that range. **All reports** has the full seven summaries. With [Apple Intelligence](https://developer.apple.com/documentation/foundationmodels) available, try “Which day had the most steps?” in **Ask offline**. The on-device model gets the question and measure names. The app computes the result. Check the selected calculation and dates as the model can misunderstand. Without the model, use the same controls manually.
+3. Select **iPhone copy**, save the displayed password privately, then choose **Show in Finder**. AirDrop the locked summary PDF to your own phone. Save it under **On My iPhone** and [open it in Preview](https://support.apple.com/guide/iphone/get-started-with-preview-on-iphone-iph7239ea3b5/27/ios/27) before travel. Each report covers the 18 dashboard fields and includes an overview and one page per day. Each new sync generates a new password for the next export. Keep the earlier password for any earlier PDF. Updates require another transfer.
+4. **Delete local copies** removes the encrypted snapshot and PDF in Application Support. The snapshot remains until replaced or deleted. The PDF remains until re-export or deletion. Manage backups, phone files and chat copies separately. Disconnecting removes the local key, and changing the Google grant can make a saved snapshot unreadable. Quit the viewer before switching accounts, then reconnect and sync again. Revoking Google access online alone does not erase downloaded data.
+
+## Online assistants from a phone
 
 After installing the local connector below, reopen both desktop apps when convenient. Leave the Mac awake, online and signed in with the login Keychain available.
 
@@ -12,11 +31,15 @@ After installing the local connector below, reopen both desktop apps when conven
 
 > Use google_wearable_summary with metric both, days 7 and includeToday false. Show daily steps and sleep in hours and minutes. Use only Google wearable records. Mark missing days as unknown.
 
+For the saved copy in a fresh paired session, ask “Use only google_wearable_offline with report sleep and days 7. Show when it was saved and list nightly sleep.” Report choices are activity, workouts, fitness, sleep, heart, recovery and rhythm. Days end on the last saved date. The saved tool cannot refresh, delete or export data. Live tools never silently fall back to saved data. The assistant still needs internet to answer.
+
+For [Meta Muse](https://platform.muse.ai/docs) or other chats without a verified connector, select just the summary text you intend to share and paste it manually if appropriate. This can put sensitive data on a shared clipboard and in a provider's chat history. The viewer sends nothing to these apps automatically.
+
 **With the Mac off**, the optional [Cloud Run version](CLOUD_RUN.md) supports Claude's remote connector, Codex on another host and the OpenAI Responses API. [Ordinary ChatGPT mobile chat cannot connect to custom MCP servers directly](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). This project does not add a source to ChatGPT Health.
 
 ## Choose a report
 
-Each tool reads **1–14 days** on demand with `days` (default 7) and `includeToday` (default true). Use false for completed dates. The original summary also accepts `metric` (steps, sleep or both). For a first comparison, try “Use google_wearable_recovery and google_wearable_sleep for the last three completed days. Compare nightly HRV and sleep stages. Mark missing values as unknown.”
+Each live tool reads **1–14 days** on demand with `days` (default 7) and `includeToday` (default true). Use false for completed dates. The original summary also accepts `metric` (steps, sleep or both). For a first comparison, try “Use google_wearable_recovery and google_wearable_sleep for the last three completed days. Compare nightly HRV and sleep stages. Mark missing values as unknown.”
 
 | Tool | What it reports |
 | --- | --- |
@@ -49,23 +72,23 @@ A fresh checkout contains no credentials. On a Mac with Node 22+ you can run `no
 ```sh
 DIR="$HOME/Library/Application Support/Fitbit Air Local MCP"
 mkdir -p -m 700 "$DIR"
-install -m 600 bridge.mjs health.mjs mcp.mjs metrics.mjs session.mjs "$DIR/"
+install -m 600 bridge.mjs health.mjs mcp.mjs metrics.mjs session.mjs offline.mjs desk.mjs phone.py "$DIR/"
 CLIENT="$DIR/client.json"
 chmod 600 "$CLIENT"
 node "$DIR/bridge.mjs" connect "$CLIENT"
 node "$DIR/bridge.mjs" config "$CLIENT" paired
 ```
 
-Choose **Connect**, sign in to the linked account in the browser within five minutes and grant the four read permissions. The preview shows steps and sleep only. Compare a completed day, then select **Save access**. The bridge keeps the refresh token in macOS Keychain. Each client can now request all eight reports for up to 14 days per call, repeatedly, without another bridge prompt. The client may still ask for approval. Only enable paired mode on a trusted Mac.
+Choose **Connect**, sign in to the linked account in the browser within five minutes and grant the four read permissions. The preview shows steps and sleep only. Compare a completed day, then select **Save access**. The bridge keeps the refresh token in macOS Keychain. Each client can now request eight live reports and any saved reports for up to 14 days per call, repeatedly, without another bridge prompt. The client may still ask for approval. Only enable paired mode on a trusted Mac.
 
 The config command prints snippets. Merge only the named entry, preserving other settings.
 
 - **ChatGPT desktop / Codex** — Add the TOML section to `~/.codex/config.toml` for [the shared local host](https://developers.openai.com/codex/mcp). A global entry is available across that host's projects.
 - **Claude Desktop** — Settings → Developer → Edit Config. Add the server under `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json`. [Local server setup](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
-Keep paths absolute. Reopen the apps after changes. Organization policies may restrict connectors. If a tool is missing, check the paths to Node and the five runtime files, the selected host and the client's tool settings.
+Keep paths absolute. Reopen the apps after changes. Organization policies may restrict connectors. If a tool is missing, check the paths to Node and the installed runtime files, the selected host and the client's tool settings.
 
-**Upgrading from the two-scope version** — Update the five files and run `connect` once. Older grants still work with the original summary. Fully reopen both apps and start fresh sessions so they discover all eight tools. Choosing the separate per-request mode below allows you to authorize just the report categories you use.
+**Upgrading from the two-scope version** — Update the runtime files and run `connect` once. Older grants still work with the original summary. Fully reopen both apps and start fresh sessions so they discover all nine tools. Choosing the separate per-request mode below allows you to authorize just the report categories you use.
 
 ## Reconnect or disconnect
 
@@ -88,9 +111,9 @@ To remove the shared local Keychain entry, run `node bridge.mjs disconnect clien
 
 Fitbit Air Local MCP is an independent personal prototype. Google has not verified it. Use Google Health data only for the requested fitness reports under the [Google Health API Developer and User Data Policy and Limited Use requirements](https://developers.google.com/health/policies/health-api-developer-user-data-policy). Review the receiving provider's data controls and retention before connecting. Tool results can be sent to that provider and retained in chats, logs or memory. Local application names are labels. Programs running as your user may also access the tool. A client with access can make repeated requests. The bridge cannot retract prior disclosures.
 
-The bridge checks Google Health linkage at sign-in. It processes identifiers, intervals and sleep stages in memory. Detailed reports can include session timing and rhythm notification counts. It keeps no report cache and never writes health records.
+The bridge checks Google Health linkage at sign-in. It processes identifiers, intervals and sleep stages in memory. Detailed reports can include session timing and rhythm notification counts. Live reads keep no cache. Only the optional viewer saves readings. It stores the encrypted snapshot (`wearables.sealed`, AES-256-GCM bound to the local Keychain grant) and an optional AES-256 password-protected `Fitbit Air.pdf` in the private runtime directory. Use FileVault and keep this directory out of cloud sync. Any program able to read your Keychain grant and local files can also read the snapshot. Keep the app private while open.
 
-- Reports end today or yesterday in the configured time zone. Steps use civil dates. Sleep includes naps assigned by local wake date using each record's offset.
+- Live reports end today or yesterday in the configured time zone. Steps use civil dates. Sleep includes naps assigned by local wake date using each record's offset.
 - A dash means unknown. Zero remains zero. Recent syncs can change the numbers. Check a completed day against the same source if totals differ.
 - Google’s wearable filter can include other devices such as Pixel Watches. It cannot prove every record came from one Air. No fallback to broader sources occurs.
 

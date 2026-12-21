@@ -104,7 +104,7 @@ async function* pages(p, token, kind, request, signal) {
   throw new BridgeError('Too many pages. Try fewer days.')
 }
 
-async function detail(p,kind,token,request,signal) {
+async function detail(p,kind,token,request,signal,archive) {
   const key=kind.replace(/-([a-z0-9])/g,(_,c)=>c.toUpperCase())
   const seen=new Set(), records=[], totals=new Map()
   const rollup=operation(kind)==='dailyRollUp'
@@ -131,6 +131,10 @@ async function detail(p,kind,token,request,signal) {
       if (seen.has(id)) continue
       seen.add(id)
     }
+    if (archive && sampleTypes.has(kind)) {
+      archive.push({kind,time:v.sampleTime.physicalTime,offset:v.sampleTime.utcOffset,...project(kind,v)})
+    }
+    if (archive && kind==='irregular-rhythm-notification') archive.push({kind,start,end})
     if (['oxygen-saturation','heart-rate-variability','irregular-rhythm-notification'].includes(kind)) {
       if (!totals.has(date)) totals.set(date,{})
       const day=totals.get(date)
@@ -147,12 +151,12 @@ async function detail(p,kind,token,request,signal) {
   return {kind,records:records.sort((a,b)=>a.date.localeCompare(b.date))}
 }
 
-async function readDetails(p,token,request,signal) {
+export async function readDetails(p,token,request,signal,archive) {
   const kinds=groups[p.group], results=[]
   for (let i=0;i<kinds.length;i+=3) {
     signal.throwIfAborted()
     const batch=await Promise.all(kinds.slice(i,i+3).map(async kind=>{
-      try { return await detail(p,kind,token,request,signal) }
+      try { return await detail(p,kind,token,request,signal,archive) }
       catch (error) {
         signal.throwIfAborted()
         const status=error instanceof BridgeError && error.message.match(/HTTP [0-9]{3}/)?.[0]

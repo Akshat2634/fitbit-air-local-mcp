@@ -26,9 +26,17 @@ const reports=new Map(Object.entries(descriptions).map(([group,description])=>[
   }}
 ]))
 const tools=[tool,...Array.from(reports.values(),r=>r.tool)]
+const savedTool={
+  name:'google_wearable_offline',
+  description:'Read a saved Fitbit report on this Mac only when requested. Days end at the last saved date. Always state the sync date. Never refresh automatically.',
+  annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
+  inputSchema:{type:'object',additionalProperties:false,required:['report'],properties:{
+    report:{type:'string',enum:Object.keys(descriptions)},days
+  }}
+}
 export const safe = e => e instanceof BridgeError ? e.message : 'Request failed. Check sign-in, local permissions and network access.'
 
-export async function dispatch(req,read,signal,demo=false) {
+export async function dispatch(req,read,signal,demo=false,offline) {
   const respond = msg => ({jsonrpc:'2.0',...msg})
   const {id,method,params={}} = req ?? {}
   const error = (code,message,data) => respond({id:id ?? null,error:{code,message,data}})
@@ -47,13 +55,21 @@ export async function dispatch(req,read,signal,demo=false) {
     _meta:{'io.modelcontextprotocol/serverInfo':info}})
   if (method==='ping') return ok({})
   if (method==='tools/list') return complete({...(version===current && metadataCache),tools:demo ?
-    tools.map(t=>({...t,description:'Synthetic example only. No personal data.',annotations:{readOnlyHint:true,openWorldHint:false}})):tools})
+    tools.map(t=>({...t,description:'Synthetic example only. No personal data.',annotations:{readOnlyHint:true,openWorldHint:false}})):offline?[...tools,savedTool]:tools})
   if (method!=='tools/call') return error(-32601,'Method not found')
   const selected=reports.get(params.name)
-  if (!selected && params.name!==tool.name) return error(-32602,'Unknown tool')
+  const saved=offline && params.name===savedTool.name
+  if (!saved && !selected && params.name!==tool.name) return error(-32602,'Unknown tool')
   const result = (text,isError=false)=>complete({content:[{type:'text',text}],isError})
   let query
-  try { query = plan(params.arguments,new Date(),selected?.group) }
+  try {
+    if (saved) {
+      const {report,days=7,...extra}=params.arguments??{}
+      if (!Object.keys(descriptions).includes(report) || !Number.isInteger(days) || days<1 || days>14 || Object.keys(extra).length)
+        return result('Choose a saved report and 1 to 14 days.',true)
+      query={saved:report,days}
+    } else query = plan(params.arguments,new Date(),selected?.group)
+  }
   catch (e) { return result(safe(e),true) }
   try {
     const value = await read(query,signal)

@@ -11,7 +11,7 @@ Fitbit Air → Google Health app → Google Health cloud
                                         ↓ OAuth + read-only v4 queries
                                  Mac • Fitbit Air Local MCP
                                         ↓ daily and session reports
-                             Eight read-only MCP tools
+                             Eight live tools + paired snapshot reader
                               ↙                      ↘
                 Local ChatGPT/Codex host       Claude Desktop
 
@@ -65,7 +65,7 @@ These are documentation comparisons. I did not run or audit the community server
 
 1. **Validate the two numbers.** Compare the same three completed dates on the Air and in the local preview. Include one nap or missing day if available. Use the synthetic consent tests to verify refusal. Paired mode shares without a bridge prompt. Check another time zone after travel. A mismatch merits checking the source filter, end date, sleep definition and sync delay before changing code.
 2. **Add a compact comparison.** Compute two seven-day means locally with observed-day counts. Offer an aggregates-only response so a model can explain trends without receiving daily values. Do not promise proprietary scores that are absent from the [published type catalog](https://developers.google.com/health/data-types).
-3. **Only add background sync for an identified need.** For an offline dashboard, use a local scheduled pull and encrypted storage, reconcile corrections and deletions, preserve provenance and expose freshness. Review [Google’s storage terms](https://developers.google.com/health/policies/health-api-developer-terms-and-conditions) before caching at a different granularity. [Webhooks](https://developers.google.com/health/webhooks) require a reachable verification and notification endpoint. On-demand reads avoid that infrastructure.
+3. **Only add background sync for an identified need.** The optional offline viewer uses an explicit full refresh and encrypted local storage. A successful refresh replaces all saved dates, including corrections and deletions. Previously exported files remain independent. The app and saved MCP results show the sync time. Review [Google’s storage terms](https://developers.google.com/health/policies/health-api-developer-terms-and-conditions) before caching at a different granularity. [Webhooks](https://developers.google.com/health/webhooks) require a reachable verification and notification endpoint. On-demand reads avoid that infrastructure.
 
 ## Before distributing it
 

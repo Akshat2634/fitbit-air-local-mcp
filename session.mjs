@@ -75,7 +75,7 @@ export async function authorize(client,scopes,signal,open = launch,request = fet
   return {token:data.access_token,until:Date.now()+Math.min(900,Math.max(0,Number(data.expires_in)-60))*1000}
 }
 
-async function desktopClient(path) {
+export async function desktopClient(path) {
   let client
   try { client = JSON.parse(await readFile(path,'utf8')).installed } catch {}
   if (!/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(client?.client_id) || !client.client_secret)
