@@ -1,6 +1,7 @@
 import {BridgeError,plan} from './health.mjs'
+import {descriptions} from './metrics.mjs'
 
-const info = {name:'fitbit-air-local-mcp',version:'0.1.0'}
+const info = {name:'fitbit-air-local-mcp',version:'0.2.0'}
 export const legacy = ['2025-11-25','2025-06-18','2025-03-26','2024-11-05']
 export const current = '2026-07-28'
 const capabilities = {tools:{}}
@@ -15,6 +16,16 @@ const tool = {
     includeToday:{type:'boolean',default:true,description:'False ends the report yesterday in the configured time zone.'}
   }}
 }
+const {days,includeToday}=tool.inputSchema.properties
+const reports=new Map(Object.entries(descriptions).map(([group,description])=>[
+  'google_wearable_'+group,{group,tool:{
+    name:'google_wearable_'+group,
+    description:'On explicit request, read Google and Fitbit wearable records. '+description+' Never merge with Apple Health.',
+    annotations:tool.annotations,
+    inputSchema:{type:'object',additionalProperties:false,properties:{days,includeToday}}
+  }}
+]))
+const tools=[tool,...Array.from(reports.values(),r=>r.tool)]
 export const safe = e => e instanceof BridgeError ? e.message : 'Request failed. Check sign-in, local permissions and network access.'
 
 export async function dispatch(req,read,signal,demo=false) {
@@ -35,13 +46,14 @@ export async function dispatch(req,read,signal,demo=false) {
   if (method==='server/discover') return ok({resultType:'complete',...metadataCache,capabilities,supportedVersions:[current],
     _meta:{'io.modelcontextprotocol/serverInfo':info}})
   if (method==='ping') return ok({})
-  if (method==='tools/list') return complete({...(version===current && metadataCache),tools:[demo ?
-    {...tool,description:'Synthetic example only. No access to personal data.',annotations:{readOnlyHint:true,openWorldHint:false}}:tool]})
+  if (method==='tools/list') return complete({...(version===current && metadataCache),tools:demo ?
+    tools.map(t=>({...t,description:'Synthetic example only. No personal data.',annotations:{readOnlyHint:true,openWorldHint:false}})):tools})
   if (method!=='tools/call') return error(-32601,'Method not found')
-  if (params.name!==tool.name) return error(-32602,'Unknown tool')
+  const selected=reports.get(params.name)
+  if (!selected && params.name!==tool.name) return error(-32602,'Unknown tool')
   const result = (text,isError=false)=>complete({content:[{type:'text',text}],isError})
   let query
-  try { query = plan(params.arguments) }
+  try { query = plan(params.arguments,new Date(),selected?.group) }
   catch (e) { return result(safe(e),true) }
   try {
     const value = await read(query,signal)

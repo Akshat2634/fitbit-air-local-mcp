@@ -42,7 +42,7 @@ try {
   if (mode==='demo') console.log(demoReport(plan()))
   else if (mode==='config') config(option,Boolean(option && file==='paired'))
   else if (mode==='prepare-cloud' && option && file) {
-    await prepareCloud(resolve(option),resolve(file),plan().scopes,new AbortController().signal)
+    await prepareCloud(resolve(option),resolve(file),new AbortController().signal)
     console.log('Created a private local grant file. No upload performed.')
   } else if (mode==='connect' && option) {
     console.log(await connect(resolve(option),plan(),new AbortController().signal))

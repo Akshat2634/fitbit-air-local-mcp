@@ -1,6 +1,6 @@
 # Optional Google Cloud Run setup
 
-This is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request the owner's daily steps and sleep. Never share it with a team, add it to a public directory or put keys in URLs.
+This is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all eight reports for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
 
 | Client | How to use the hosted version |
 | --- | --- |
@@ -33,7 +33,7 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregi
 gcloud iam service-accounts create "$SERVICE" --project="$PROJECT"
 ```
 
-2. Follow the Google Health OAuth setup in the [README](README.md) with a separate Desktop client for cloud use. The Mac runs an interactive sign-in once per grant. The server refreshes that grant independently. The optional helper creates a new private file on the Mac and never accesses the existing Keychain entry. Save the newly downloaded client at the path below, outside Git. Use a private, encrypted volume.
+2. Follow the Google Health OAuth setup in the [README](README.md) with a separate Desktop client for cloud use. The Mac runs an interactive sign-in once per grant. Renew any old two-scope cloud grant with the four read-only permissions before using detailed reports. The server refreshes that grant independently. The optional helper creates a new private file on the Mac and never accesses the existing Keychain entry. Save the newly downloaded client at the path below, outside Git. Use a private, encrypted volume.
 
 ```sh
 DIR="$HOME/Library/Application Support/Fitbit Air Local MCP"
@@ -52,7 +52,7 @@ Confirm the first secret version exists in Secret Manager, then remove the tempo
 node -e 'const c=require("node:crypto"),k=c.randomBytes(32).toString("hex");require("node:child_process").execFileSync("/usr/bin/pbcopy",{input:k});console.log(c.createHash("sha256").update(k).digest("hex"))'
 ```
 
-4. Replace the digest placeholders. For a single client supply one digest with no colon. The source upload should contain only Dockerfile, .dockerignore and the three runtime modules. Keep the secret version pinned. The command disables Cloud Run's IAM invoker check so external MCP clients can reach the application. The service itself requires the private bearer key. Do not deploy if your organization disallows this.
+4. Replace the digest placeholders. For a single client supply one digest with no colon. The source upload should contain only Dockerfile, .dockerignore and the four runtime modules. Keep the secret version pinned. The command disables Cloud Run's IAM invoker check so external MCP clients can reach the application. The service itself requires the private bearer key. Do not deploy if your organization disallows this.
 
 ```sh
 HASHES='claude_digest:openai_digest'
@@ -83,7 +83,7 @@ const tool = {
 }
 ```
 
-First check that discovery lists one read-only tool. With consent, try the seven-day example in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
+First check that discovery lists eight read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the seven-day example in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
 
 ## Renew or stop
 

@@ -89,3 +89,30 @@ test('Cloud Run calendar follows TZ across the UTC day boundary',()=>{
     assert.equal(result.stdout.trim(),expected)
   }
 })
+
+test('hosted detailed reports require a renewed grant and expose no raw samples',async t=>{
+  const {allScopes}=await import('./health.mjs')
+  let expanded=false, reads=0
+  const send=await setup(t,async (url,options)=>{
+    if (url==='https://oauth2.googleapis.com/token') return Response.json({
+      access_token:'fake',scope:(expanded?allScopes:allScopes.slice(0,2)).join(' ')
+    })
+    reads++
+    assert.equal(options.headers.Authorization,'Bearer fake')
+    assert.equal(url.searchParams.get('dataSourceFamily'),'users/me/dataSourceFamilies/google-wearables')
+    if (!url.pathname.includes('/daily-respiratory-rate/')) return Response.json({})
+    const [year,month,day]=url.searchParams.get('filter').split('"')[1].split('-').map(Number)
+    return Response.json({dataPoints:[{dataPointName:'private-id',dailyRespiratoryRate:{
+      date:{year,month,day},breathsPerMinute:15,deviceId:'secret-device'
+    }}]})
+  })
+  const query=rpc('tools/call',{name:'google_wearable_recovery',arguments:{days:1}})
+  assert.equal((await (await send(query)).json()).result.isError,true)
+  assert.equal(reads,0)
+  expanded=true
+  const reply=(await (await send(query)).json()).result
+  assert.equal(reply.isError,false)
+  assert.match(reply.content[0].text,/breathsPerMinute":15/)
+  assert.doesNotMatch(reply.content[0].text,/private-id|secret-device|unavailable/)
+  assert.equal(reads,7)
+})

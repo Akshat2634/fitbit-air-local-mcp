@@ -10,8 +10,8 @@ The useful first feature is a private answer to a question like “What did my l
 Fitbit Air → Google Health app → Google Health cloud
                                         ↓ OAuth + read-only v4 queries
                                  Mac • Fitbit Air Local MCP
-                                        ↓ daily totals
-                             One read-only MCP tool
+                                        ↓ daily and session reports
+                             Eight read-only MCP tools
                               ↙                      ↘
                 Local ChatGPT/Codex host       Claude Desktop
 
@@ -57,14 +57,14 @@ These are documentation comparisons. I did not run or audit the community server
 | --- | --- | --- |
 | How far back can it look? | A user-selected window of 1–14 dates. This is a product limit. | Explicit dates, with a warning if today is included |
 | How many steps? | [steps dailyRollUp](https://developers.google.com/health/aggregate-data) using civil midnight boundaries, exclusive end, one-day windows. POST performs a read. | A count or missing marker per day |
-| How much sleep? | [sleep reconcile](https://developers.google.com/health/data-types/sleep) by civil end time. Google rejects this source selector on sleep list. | Minutes asleep summed by wake date, with naps. No timestamps, stages or record identifiers |
+| How much sleep? | [sleep reconcile](https://developers.google.com/health/data-types/sleep) by civil end time. Google rejects this source selector on sleep list. | Minutes asleep by wake date, with naps. The separate sleep tool adds local times, stage totals and counts |
 
-[Google's scope list](https://developers.google.com/health/scopes) defines category permissions. The bridge requests only the selected read categories and checks the granted scopes. It uses [desktop OAuth with PKCE](https://developers.google.com/identity/protocols/oauth2/native-app), a random state and a temporary loopback port. The MCP tool cannot pick arbitrary URLs, read files, change permission scopes outside those two categories, modify records or request raw responses.
+[Google's scope list](https://developers.google.com/health/scopes) defines category permissions. Paired and hosted connections request four read-only categories. Interactive requests ask for the categories used by that report. It uses [desktop OAuth with PKCE](https://developers.google.com/identity/protocols/oauth2/native-app), a random state and a temporary loopback port. The tools cannot choose arbitrary URLs, read files, modify records or request raw responses. See the [metric inventory](README.md#choose-a-report) for coverage.
 
 ## What I would build next
 
 1. **Validate the two numbers.** Compare the same three completed dates on the Air and in the local preview. Include one nap or missing day if available. Use the synthetic consent tests to verify refusal. Paired mode shares without a bridge prompt. Check another time zone after travel. A mismatch merits checking the source filter, end date, sleep definition and sync delay before changing code.
-2. **Add a compact comparison.** Compute two seven-day means locally with observed-day counts. Offer an aggregates-only response so a model can explain trends without receiving daily values. Add resting heart rate and HRV only when requested. They require a broader [health measurements scope](https://developers.google.com/health/filters) and validation of source coverage. Do not promise proprietary scores that are absent from the [published type catalog](https://developers.google.com/health/data-types).
+2. **Add a compact comparison.** Compute two seven-day means locally with observed-day counts. Offer an aggregates-only response so a model can explain trends without receiving daily values. Do not promise proprietary scores that are absent from the [published type catalog](https://developers.google.com/health/data-types).
 3. **Only add background sync for an identified need.** For an offline dashboard, use a local scheduled pull and encrypted storage, reconcile corrections and deletions, preserve provenance and expose freshness. Review [Google’s storage terms](https://developers.google.com/health/policies/health-api-developer-terms-and-conditions) before caching at a different granularity. [Webhooks](https://developers.google.com/health/webhooks) require a reachable verification and notification endpoint. On-demand reads avoid that infrastructure.
 
 ## Before distributing it

@@ -1,7 +1,12 @@
-// Only these two read operations exist. Never retry against all-sources.
+import {groups,operation,sampleTypes,project,addSample} from './metrics.mjs'
+
+// Never retry against all-sources.
 export const family = 'users/me/dataSourceFamilies/google-wearables'
 const base = 'https://health.googleapis.com/v4/users/me/dataTypes/'
 const prefix = 'https://www.googleapis.com/auth/googlehealth.'
+export const measurementScope = prefix+'health_metrics_and_measurements.readonly'
+export const rhythmScope = prefix+'irn.readonly'
+export const allScopes = [prefix+'activity_and_fitness.readonly',prefix+'sleep.readonly',measurementScope,rhythmScope]
 export class BridgeError extends Error {}
 const valid = ok => { if (!ok) throw new BridgeError('Unexpected Google Health response. Nothing shared.') }
 const iso = date => date.toISOString().slice(0, 10)
@@ -11,10 +16,12 @@ function midnight(date) {
   return {date:{year,month,day},time:{hours:0,minutes:0,seconds:0,nanos:0}}
 }
 
-export function plan(args = {}, now = new Date()) {
+export function plan(args = {}, now = new Date(), group) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
       Object.keys(args).some(k => !['days','metric','includeToday'].includes(k)))
     throw new BridgeError('Invalid arguments.')
+  if (group!==undefined && (typeof group!=='string' || !Object.hasOwn(groups,group) || Object.hasOwn(args,'metric')))
+    throw new BridgeError('Invalid report arguments.')
   const {days = 7, metric = 'both', includeToday = true} = args
   if (!Number.isInteger(days) || days < 1 || days > 14 ||
       !['steps','sleep','both'].includes(metric) || typeof includeToday !== 'boolean')
@@ -23,6 +30,14 @@ export function plan(args = {}, now = new Date()) {
   const today = iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
   const end = shift(today, includeToday ? 1 : 0)
   const dates = Array.from({length:days}, (_,i) => shift(end, i-days))
+  if (group) {
+    const scopes=[]
+    if (['activity','workouts','fitness','heart'].includes(group)) scopes.push(allScopes[0])
+    if (group==='sleep') scopes.push(allScopes[1])
+    if (['heart','recovery','workouts'].includes(group)) scopes.push(measurementScope)
+    if (group==='rhythm') scopes.push(rhythmScope)
+    return {dates,start:dates[0],end,group,scopes,includeToday}
+  }
   const steps = metric !== 'sleep', sleep = metric !== 'steps'
   const scopes = []
   if (steps) scopes.push(prefix+'activity_and_fitness.readonly')
@@ -43,39 +58,43 @@ function civilDate({year,month,day} = {}) {
   return iso(date)
 }
 
-function sleepDate(interval) {
-  const stamp = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(interval?.endTime)
+function localTime(time,offset) {
+  const stamp = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(time)
   valid(stamp)
   civilDate({year:+stamp[1],month:+stamp[2],day:+stamp[3]})
-  const end = Date.parse(interval?.endTime)
-  const offset = interval?.endUtcOffset
+  const end = Date.parse(time)
   // Google protobuf Duration. Never guess a local day using the computer's timezone.
   valid(Number.isFinite(end) && typeof offset === 'string' && /^-?\d+(\.0+)?s$/.test(offset))
   const seconds = Number(offset.slice(0,-1))
   valid(Math.abs(seconds) <= 18*3600)
-  return iso(new Date(end + seconds*1000))
+  return new Date(end + seconds*1000).toISOString().slice(0,19)
 }
 
 async function* pages(p, token, kind, request, signal) {
   let pageToken
-  const steps = kind === 'steps'
+  const method=operation(kind)
+  const rollup=method==='dailyRollUp'
+  const suffix=method==='list'?'':':'+method
   for (let page = 0; page < 20; page++) {
-    const url = new URL(base + (steps ? 'steps/dataPoints:dailyRollUp' : 'sleep/dataPoints:reconcile'))
+    const url = new URL(base+kind+'/dataPoints'+suffix)
     const options = {headers:{Authorization:'Bearer '+token, Accept:'application/json'},
       signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]), redirect:'error'}
     const fields = {dataSourceFamily:family,...(pageToken ? {pageToken} : {})}
-    if (steps) {
+    if (rollup) {
       options.method = 'POST'
       options.headers['Content-Type'] = 'application/json'
       options.body = JSON.stringify({...fields, range:{start:midnight(p.start),end:midnight(p.end)},windowSizeDays:1})
     } else {
-      const field = 'sleep.interval.civil_end_time'
+      const filterKey=kind.startsWith('daily-')?'date':sampleTypes.has(kind)?'sample_time.civil_time':
+        kind==='sleep'?'interval.civil_end_time':'interval.civil_start_time'
+      const field=kind.replaceAll('-','_')+'.'+filterKey
+      if (sampleTypes.has(kind)) fields.pageSize=10000
       url.search = new URLSearchParams({...fields,filter:field+' >= "'+p.start+'" AND '+field+' < "'+p.end+'"'})
     }
     const res = await request(url, options)
     if (!res.ok) throw new BridgeError('Google Health '+kind+' request failed (HTTP '+Number(res.status)+'). Check the API, profile and read permissions.')
     const data = await res.json()
-    const items = data[steps ? 'rollupDataPoints' : 'dataPoints'] ?? []
+    const items = data[rollup ? 'rollupDataPoints' : 'dataPoints'] ?? []
     valid(Array.isArray(items))
     yield* items
     pageToken = data.nextPageToken
@@ -85,7 +104,69 @@ async function* pages(p, token, kind, request, signal) {
   throw new BridgeError('Too many pages. Try fewer days.')
 }
 
+async function detail(p,kind,token,request,signal) {
+  const key=kind.replace(/-([a-z0-9])/g,(_,c)=>c.toUpperCase())
+  const seen=new Set(), records=[], totals=new Map()
+  const rollup=operation(kind)==='dailyRollUp'
+  for await (const point of pages(p,token,kind,request,signal)) {
+    const v=point[key]
+    if (rollup && v==null) continue
+    valid(v && typeof v==='object')
+    let date, start, end
+    if (rollup) date=civilDate(point.civilStartTime?.date)
+    else if (kind.startsWith('daily-')) date=civilDate(v.date)
+    else if (sampleTypes.has(kind)) date=localTime(v.sampleTime?.physicalTime,v.sampleTime?.utcOffset).slice(0,10)
+    else {
+      const i=v.interval
+      start=localTime(i?.startTime,i?.startUtcOffset)
+      end=localTime(i?.endTime,i?.endUtcOffset)
+      date=(kind==='sleep'?end:start).slice(0,10)
+    }
+    valid(p.dates.includes(date))
+    if (rollup || kind.startsWith('daily-')) {
+      valid(!seen.has(date))
+      seen.add(date)
+    } else if (!sampleTypes.has(kind)) {
+      const id=point.dataPointName||point.name||v.interval.startTime+'/'+v.interval.endTime
+      if (seen.has(id)) continue
+      seen.add(id)
+    }
+    if (['oxygen-saturation','heart-rate-variability','irregular-rhythm-notification'].includes(kind)) {
+      if (!totals.has(date)) totals.set(date,{})
+      const day=totals.get(date)
+      if (kind==='irregular-rhythm-notification') day.notifications=(day.notifications??0)+1
+      else addSample(day,project(kind,v))
+    } else {
+      const values=project(kind,v)
+      if (JSON.stringify(values)!=='{}') records.push({date,...(start && {start,end}),...values})
+    }
+  }
+  for (const [date,stats] of totals) {
+    if (Object.keys(stats).length) records.push({date,...stats})
+  }
+  return {kind,records:records.sort((a,b)=>a.date.localeCompare(b.date))}
+}
+
+async function readDetails(p,token,request,signal) {
+  const kinds=groups[p.group], results=[]
+  for (let i=0;i<kinds.length;i+=3) {
+    signal.throwIfAborted()
+    const batch=await Promise.all(kinds.slice(i,i+3).map(async kind=>{
+      try { return await detail(p,kind,token,request,signal) }
+      catch (error) {
+        signal.throwIfAborted()
+        const status=error instanceof BridgeError && error.message.match(/HTTP [0-9]{3}/)?.[0]
+        return {kind,error:status||'read or validation failed'}
+      }
+    }))
+    results.push(...batch)
+  }
+  if (results.every(r=>r.error)) throw new BridgeError('No successful reads. Check permissions and connection. '+results[0].error)
+  return results
+}
+
 export async function readHealth(p, token, request = fetch, signal = new AbortController().signal) {
+  if (p.group) return readDetails(p,token,request,signal)
   const rows = new Map(p.dates.map(date => [date,{date,...(p.steps && {steps:null}),...(p.sleep && {sleepMinutes:null})}]))
   if (p.steps) {
     const seen = new Set()
@@ -100,7 +181,7 @@ export async function readHealth(p, token, request = fetch, signal = new AbortCo
     const seen = new Set(), incomplete = new Set()
     for await (const point of pages(p,token,'sleep',request,signal)) {
       const {interval,summary} = point.sleep
-      const date = sleepDate(interval)
+      const date = localTime(interval?.endTime,interval?.endUtcOffset).slice(0,10)
       valid(rows.has(date))
       const key = point.dataPointName || JSON.stringify([interval.startTime,interval.endTime])
       if (seen.has(key)) continue
@@ -119,6 +200,17 @@ export async function readHealth(p, token, request = fetch, signal = new AbortCo
 export function report(p,rows,demo = false) {
   const lines = [demo ? 'SYNTHETIC DEMO • No personal data' : 'Google Health • Google and Fitbit wearables',
     'Missing = —' + (p.includeToday ? ' • Today may be incomplete' : '')]
+  if (p.group) {
+    lines.push(p.group+' • '+p.start+' through '+p.dates.at(-1)+'. Missing days and fields are unknown.')
+    if (p.group==='sleep') lines.push('Sessions by local wake date. Stage minutes come from Google.')
+    if (p.group==='fitness') lines.push('VO2 max in mL/kg/min.')
+    if (p.group==='rhythm') lines.push('Notification records only. Absence of records cannot rule out a condition.')
+    for (const {kind,records,error} of rows) {
+      lines.push(kind+(error?' • unavailable ('+error+')':!records.length?' • no wearable records':''))
+      if (!error) for (const row of records) lines.push(JSON.stringify(row,(_,v)=>typeof v==='number'?Number(v.toFixed(4)):v))
+    }
+    return lines.join('\n')
+  }
   if (p.sleep) lines.push('Sleep in minutes by wake date, including naps.')
   lines.push(['Date',p.steps && 'Steps',p.sleep && 'Sleep min'].filter(Boolean).join('  |  '))
   for (const row of rows) lines.push(Object.values(row).map(v=>v ?? '—').join('  |  '))
@@ -126,6 +218,7 @@ export function report(p,rows,demo = false) {
 }
 
 export function demoReport(p) {
+  if (p.group) return report(p,groups[p.group].map(kind=>({kind,records:[]})),true)
   return report(p,p.dates.map((date,i)=>({date,
     ...(p.steps && {steps:i===2 ? null : 4800+(i*1731)%6500}),
     ...(p.sleep && {sleepMinutes:370+(i*47)%125})})),true)
@@ -138,6 +231,9 @@ export async function readWithGrant(p,client,refresh_token,signal,request=fetch,
   })
   if (!response.ok) throw new BridgeError('Google access expired or unavailable. Reconnect Google Health.')
   const data = await response.json()
+  // Existing two-scope grants only authorized the original steps/sleep tool.
+  if (p.group && !allScopes.every(s=>data.scope?.split(' ').includes(s)))
+    throw new BridgeError('Reconnect Google Health to enable expanded reports.')
   if (!data.access_token || (data.scope && !p.scopes.every(s=>data.scope.split(' ').includes(s))))
     throw new BridgeError('Missing Google Health permission. Reconnect Google Health.')
   // A read may never replace credentials, even during a token rotation.

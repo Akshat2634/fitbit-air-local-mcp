@@ -1,6 +1,6 @@
 # Fitbit Air Local MCP
 
-Ask about steps and sleep from Google Health in Claude or OpenAI clients. The bridge reads on demand, filters to Google and Fitbit wearables, and leaves Apple Health and Android Health Connect alone. It runs on Node.js 22+ with no npm packages, database, background sync or AI API key of its own.
+Ask about Fitbit Air activity, workouts, sleep, fitness, heart rate and recovery from Google Health in Claude or OpenAI clients. The bridge reads on demand, filters to Google and Fitbit wearables, and leaves Apple Health and Android Health Connect alone. It runs on Node.js 22+ with no npm packages, database, background sync or AI API key of its own.
 
 ## Use it from a phone
 
@@ -14,35 +14,58 @@ After installing the local connector below, reopen both desktop apps when conven
 
 **With the Mac off**, the optional [Cloud Run version](CLOUD_RUN.md) supports Claude's remote connector, Codex on another host and the OpenAI Responses API. [Ordinary ChatGPT mobile chat cannot connect to custom MCP servers directly](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). This project does not add a source to ChatGPT Health.
 
+## Choose a report
+
+Each tool reads **1–14 days** on demand with `days` (default 7) and `includeToday` (default true). Use false for completed dates. The original summary also accepts `metric` (steps, sleep or both). For a first comparison, try “Use google_wearable_recovery and google_wearable_sleep for the last three completed days. Compare nightly HRV and sleep stages. Mark missing values as unknown.”
+
+| Tool | What it reports |
+| --- | --- |
+| `google_wearable_summary` | Original daily steps and minutes asleep, including naps |
+| `google_wearable_activity` | Steps, distance, active minutes by intensity, active zone minutes, total and active calories, sedentary time, floors and elevation gain |
+| `google_wearable_workouts` | Local session times, exercise type, active duration, energy, distance, pace, speed, steps, heart rate, zone time, mobility fields and swim lengths or strokes where recorded |
+| `google_wearable_fitness` | Daily, measured and running VO₂ max (mL/kg/min), estimation flag and fitness level |
+| `google_wearable_sleep` | Sessions by wake date, local start and end times, nap and main sleep flags, time asleep and awake, latency, stage minutes and counts, brief awakenings and out-of-bed counts |
+| `google_wearable_heart` | Daily minimum, mean, maximum and resting heart rate, zone thresholds, time and calories |
+| `google_wearable_recovery` | Daily HRV, oxygen saturation and breathing, breathing by sleep stage, nightly skin temperature and change from baseline. Sensor summaries include count, mean, minimum and maximum where data exists. |
+| `google_wearable_rhythm` | Daily counts of recorded irregular rhythm notifications only. Missing records cannot establish the absence of a condition. |
+
+These reports cover [Google's 23 documented Fitbit Air data types](https://developers.google.com/health/data-types/device-compatibility) and five related wearable queries for active energy, altitude, daily zone boundaries, time in zones and calories in zones. This is summary access. The bridge excludes raw heartbeats, GPS routes, notes, device IDs and sleep stage timelines. Proprietary app scores such as Sleep Score, Readiness and Resilience are not in the [Air API list](https://developers.google.com/health/data-types). No replacement scores are inferred.
+
+Detailed reports group records under their Google data type. Sleep uses the wake date, workouts their start date, samples their recorded local offset, and rollups Google's civil dates. Oxygen bounds are confidence bounds. Active calories overlap total calories. Do not add them. “No wearable records” means the filtered query succeeded without matching values. “Unavailable” means a read or validation failed. A report with all queries failed returns a tool error.
+
 ## Install the local bridge
 
 A fresh checkout contains no credentials. On a Mac with Node 22+ you can run `node bridge.mjs demo`, `node --test` and `node bridge.mjs config` offline. Tests use mock data and temporary loopback listeners. Demo configuration always returns **SYNTHETIC DEMO**.
 
 1. Let Fitbit Air sync to your personal Google Health account. Follow [Google’s setup guide](https://developers.google.com/health/setup) to enable Google Health API in a dedicated project, configure branding and add your account as the sole test user under External → Testing. Review the [Health API terms](https://developers.google.com/health/policies/health-api-developer-terms-and-conditions) and [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy).
-2. Under Data Access add only the two scopes below. Activity permission covers a broader category. This bridge queries only steps within that category.
+2. Under Data Access add the four [read-only scopes](https://developers.google.com/health/filters) below. The measurements grant covers additional categories such as weight and glucose. The bridge queries only the wearable types above.
    - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
    - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
+   - `https://www.googleapis.com/auth/googlehealth.irn.readonly`
 3. Create a **Desktop app** OAuth client. Save the JSON as `client.json` in a private, encrypted, unsynced directory outside your checkout. The following example uses Application Support. Never send anyone codes, redirect URLs or client files.
 4. From this checkout, install the runtime files. Run these commands only for a fresh installation or intentional update.
 
 ```sh
 DIR="$HOME/Library/Application Support/Fitbit Air Local MCP"
 mkdir -p -m 700 "$DIR"
-install -m 600 bridge.mjs health.mjs mcp.mjs session.mjs "$DIR/"
+install -m 600 bridge.mjs health.mjs mcp.mjs metrics.mjs session.mjs "$DIR/"
 CLIENT="$DIR/client.json"
 chmod 600 "$CLIENT"
 node "$DIR/bridge.mjs" connect "$CLIENT"
 node "$DIR/bridge.mjs" config "$CLIENT" paired
 ```
 
-Choose **Connect**, sign in to the linked account in the browser within five minutes and grant both read permissions. Compare a completed day in the local preview, then select **Save access**. The bridge keeps the refresh token in macOS Keychain. Each client can now request up to 14 days per call, repeatedly, without another bridge prompt. The client may still ask for approval. Only enable paired mode on a trusted Mac.
+Choose **Connect**, sign in to the linked account in the browser within five minutes and grant the four read permissions. The preview shows steps and sleep only. Compare a completed day, then select **Save access**. The bridge keeps the refresh token in macOS Keychain. Each client can now request all eight reports for up to 14 days per call, repeatedly, without another bridge prompt. The client may still ask for approval. Only enable paired mode on a trusted Mac.
 
 The config command prints snippets. Merge only the named entry, preserving other settings.
 
 - **ChatGPT desktop / Codex** — Add the TOML section to `~/.codex/config.toml` for [the shared local host](https://developers.openai.com/codex/mcp). A global entry is available across that host's projects.
 - **Claude Desktop** — Settings → Developer → Edit Config. Add the server under `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json`. [Local server setup](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
 
-Keep paths absolute. Reopen the apps after changes. Organization policies may restrict connectors. If a tool is missing, check the paths to Node and the four runtime files, the selected host and the client's tool settings.
+Keep paths absolute. Reopen the apps after changes. Organization policies may restrict connectors. If a tool is missing, check the paths to Node and the five runtime files, the selected host and the client's tool settings.
+
+**Upgrading from the two-scope version** — Update the five files and run `connect` once. Older grants still work with the original summary. Fully reopen both apps and start fresh sessions so they discover all eight tools. Choosing the separate per-request mode below allows you to authorize just the report categories you use.
 
 ## Reconnect or disconnect
 
@@ -65,7 +88,7 @@ To remove the shared local Keychain entry, run `node bridge.mjs disconnect clien
 
 Fitbit Air Local MCP is an independent personal prototype. Google has not verified it. Use Google Health data only for the requested fitness reports under the [Google Health API Developer and User Data Policy and Limited Use requirements](https://developers.google.com/health/policies/health-api-developer-user-data-policy). Review the receiving provider's data controls and retention before connecting. Tool results can be sent to that provider and retained in chats, logs or memory. Local application names are labels. Programs running as your user may also access the tool. A client with access can make repeated requests. The bridge cannot retract prior disclosures.
 
-The bridge checks Google Health linkage at sign-in. It processes identifiers, intervals and sleep stages in memory, returning only dates, daily values and labels. It keeps no report cache and never writes health records. The tool accepts `metric` (steps, sleep or both), `days` (1–14) and `includeToday` (default true).
+The bridge checks Google Health linkage at sign-in. It processes identifiers, intervals and sleep stages in memory. Detailed reports can include session timing and rhythm notification counts. It keeps no report cache and never writes health records.
 
 - Reports end today or yesterday in the configured time zone. Steps use civil dates. Sleep includes naps assigned by local wake date using each record's offset.
 - A dash means unknown. Zero remains zero. Recent syncs can change the numbers. Check a completed day against the same source if totals differ.

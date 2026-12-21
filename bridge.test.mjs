@@ -134,7 +134,7 @@ test('stdio protocol discovery, legacy handshake, tool list, call and argument b
   const out = r.stdout.trim().split('\n').map(x=>JSON.parse(x)).sort((a,b)=>a.id-b.id)
   assert.equal(out[0].result.protocolVersion,'2025-06-18')
   assert.equal(out[1].result.supportedVersions[0],'2026-07-28')
-  assert.equal(out[2].result.tools.length,1)
+  assert.equal(out[2].result.tools.length,8)
   assert.equal(out[3].result.resultType,'complete')
   assert.match(out[3].result.content[0].text,/SYNTHETIC/)
   assert.doesNotMatch(out[3].result.content[0].text,/Sleep/)
@@ -216,6 +216,7 @@ test('paired mode requires separate consent, renews access and keeps tokens out 
     ask:async()=>decisions.shift(),
     auth:async(c,scopes,sig,open,request,offline)=>{
       assert.deepEqual(c,client)
+      assert.deepEqual(scopes,[...p.scopes,'https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly','https://www.googleapis.com/auth/googlehealth.irn.readonly'])
       assert.equal(offline,true)
       return {token:'temporary',refresh:'fake-refresh'}
     },
@@ -265,15 +266,15 @@ test('cloud setup needs explicit consent and a new owner-only file, independent 
   const input=dir+'/client.json',output=dir+'/grant.json'
   const client={client_id:'test.apps.googleusercontent.com',client_secret:'dummy'}
   await writeFile(input,JSON.stringify({installed:client}))
-  await assert.rejects(prepareCloud(input,output,p.scopes,signal,{ask:async()=>false,auth:assert.fail}),/cancelled/)
+  await assert.rejects(prepareCloud(input,output,signal,{ask:async()=>false,auth:assert.fail}),/cancelled/)
   await assert.rejects(stat(output),{code:'ENOENT'})
   const options={ask:async()=>true,auth:async(c,scopes,sig,open,request,offline)=>{
     assert.equal(offline,true)
-    assert.deepEqual(scopes,p.scopes)
+    assert.deepEqual(scopes,[...p.scopes,'https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly','https://www.googleapis.com/auth/googlehealth.irn.readonly'])
     return {token:'temporary',refresh:'test-value'}
   }}
-  await prepareCloud(input,output,p.scopes,signal,options)
+  await prepareCloud(input,output,signal,options)
   assert.deepEqual(JSON.parse(await readFile(output)),{...client,refresh_token:'test-value'})
   assert.equal((await stat(output)).mode&0o777,0o600)
-  await assert.rejects(prepareCloud(input,output,p.scopes,signal,options),{code:'EEXIST'})
+  await assert.rejects(prepareCloud(input,output,signal,options),{code:'EEXIST'})
 })
