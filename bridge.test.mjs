@@ -126,7 +126,7 @@ test('stdio protocol discovery, legacy handshake, tool list, call and argument b
     ['initialize',{protocolVersion:'2025-06-18'}],['server/discover',{_meta:meta}],['tools/list',{}],
     ['tools/call',{name:'google_wearable_summary',arguments:{metric:'steps',days:1},_meta:meta}],
     ['tools/call',{name:'google_wearable_summary',arguments:{days:100}}],
-    ['tools/call',{name:'write'}]
+    ['tools/call',{name:'write'}],['tools/list',{_meta:meta}]
   ]
   const input = requests.map(([method,params],id)=>JSON.stringify({id,method,params,jsonrpc:'2.0'})).join('\n')+'\n'
   const r = spawnSync(process.execPath,['bridge.mjs','mcp','demo'],{input,encoding:'utf8',cwd:new URL('.',import.meta.url)})
@@ -140,6 +140,12 @@ test('stdio protocol discovery, legacy handshake, tool list, call and argument b
   assert.doesNotMatch(out[3].result.content[0].text,/Sleep/)
   assert.match(out[4].result.content[0].text,/Choose/)
   assert.equal(out[5].error.code,-32602)
+  for (const i of [1,6]) {
+    assert.equal(out[i].result.cacheScope,'private')
+    assert.equal(out[i].result.ttlMs,60000)
+  }
+  assert.equal(out[2].result.ttlMs,undefined)
+  assert.equal(out[3].result.ttlMs,undefined)
 })
 
 test('MCP cancellation during a read suppresses the share prompt and output',async()=>{

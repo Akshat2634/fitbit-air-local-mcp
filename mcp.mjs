@@ -4,6 +4,7 @@ const info = {name:'fitbit-air-local-mcp',version:'0.1.0'}
 export const legacy = ['2025-11-25','2025-06-18','2025-03-26','2024-11-05']
 export const current = '2026-07-28'
 const capabilities = {tools:{}}
+const metadataCache = {ttlMs:60000,cacheScope:'private'}
 const tool = {
   name:'google_wearable_summary',
   description:'On explicit request, fetch daily steps and/or sleep minutes from Google Health for Google and Fitbit wearables. Includes naps. Other Google wearables may contribute. Never merge with Apple Health. Ask before retrying.',
@@ -31,10 +32,10 @@ export async function dispatch(req,read,signal,demo=false) {
   const complete = result=>ok(version===current ? {resultType:'complete',...result}:result)
   if (method==='initialize') return ok({serverInfo:info,capabilities,
     protocolVersion:legacy.includes(params.protocolVersion) ? params.protocolVersion : legacy[0]})
-  if (method==='server/discover') return ok({resultType:'complete',capabilities,supportedVersions:[current],
+  if (method==='server/discover') return ok({resultType:'complete',...metadataCache,capabilities,supportedVersions:[current],
     _meta:{'io.modelcontextprotocol/serverInfo':info}})
   if (method==='ping') return ok({})
-  if (method==='tools/list') return complete({tools:[demo ?
+  if (method==='tools/list') return complete({...(version===current && metadataCache),tools:[demo ?
     {...tool,description:'Synthetic example only. No access to personal data.',annotations:{readOnlyHint:true,openWorldHint:false}}:tool]})
   if (method!=='tools/call') return error(-32601,'Method not found')
   if (params.name!==tool.name) return error(-32602,'Unknown tool')
