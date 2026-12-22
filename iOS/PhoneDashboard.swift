@@ -13,6 +13,8 @@ struct PhoneDashboard: View {
     @State private var copy: CopyData?
     @State private var busy = false
     @State private var refreshing = false
+    @State private var syncStarted: Date?
+    @State private var synced: Date?
     @State private var warning = ""
     @State private var question = ""
     @State private var query = Query(index:0,operation:"average",days:7)
@@ -25,7 +27,7 @@ struct PhoneDashboard: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
-                    if busy || refreshing { ProgressView().frame(maxWidth:.infinity) }
+                    if busy { ProgressView().frame(maxWidth:.infinity) }
                     if !warning.isEmpty {
                         Label(warning,systemImage:"exclamationmark.circle").font(.callout).foregroundStyle(.orange)
                     }
@@ -43,6 +45,18 @@ struct PhoneDashboard: View {
                 }.padding().disabled(busy)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge:.top) {
+                if let start = syncStarted {
+                    HStack {
+                        ProgressView()
+                        Text("Syncing Google Health…")
+                        Text(start,style:.timer).monospacedDigit().fixedSize()
+                    }.font(.callout).padding(10).frame(maxWidth:.infinity).background(.bar)
+                } else if let synced {
+                    Label("Synced at " + synced.formatted(date:.omitted,time:.standard),systemImage:"checkmark.circle.fill")
+                        .font(.callout).padding(10).frame(maxWidth:.infinity).background(.bar)
+                }
+            }
             .navigationTitle("Air Offline")
             .toolbar {
                 if connected {
@@ -153,14 +167,20 @@ struct PhoneDashboard: View {
     private func refresh(force: Bool = false) async {
         guard !busy, !refreshing else { return }
         refreshing = true
-        defer { refreshing = false }
+        defer { refreshing = false; syncStarted = nil }
+        synced = nil
         warning = ""
         await reload()
         guard connected else { return }
         AppDelegate.schedule()
+        syncStarted = Date()
         do {
             try await Library.shared.sync(ifStale:!force)
+            warning = ""
             await reload()
+            if force && warning.isEmpty && copy != nil { synced = Date() }
+        } catch AirError.timeout {
+            warning = AirError.timeout.localizedDescription + (copy == nil ? "" : " Showing saved readings.")
         } catch AirError.connection {
             warning = "Google access needs renewal. Disconnect and sign in again when online."
         } catch {
@@ -193,6 +213,7 @@ struct PhoneDashboard: View {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: AppDelegate.refreshID)
             copy = nil
             question = ""
+            synced = nil
             warning = ""
             connected = false
         } catch AirError.busy { warning = "Sync is still running. Try disconnecting again shortly." }

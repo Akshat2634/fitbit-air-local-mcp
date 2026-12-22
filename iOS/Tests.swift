@@ -43,6 +43,16 @@ import Foundation
                 fatalError("Invalid data accepted")
             } catch AirError.invalid {}
         }
+        let slowStart = ContinuousClock.now
+        do {
+            _ = try await Download(resources: directory).collect(token:"fake", timeout:.milliseconds(100)) { _ in
+                try await Task.sleep(for:.seconds(5))
+                return Data("{}".utf8)
+            }
+            fatalError("Slow download ignored the deadline")
+        } catch AirError.timeout {}
+        precondition(slowStart.duration(to:.now) < .seconds(4))
+        print("Slow sync cancelled at deadline")
         let google = try Google(prefix:"123456-test")
         let challenge = Google.Challenge()
         let callback = google.redirect + "?code=example&state=" + challenge.state

@@ -2,12 +2,13 @@ import Foundation
 import JavaScriptCore
 
 enum AirError: LocalizedError {
-    case settings, connection, request, invalid, storage, busy, model
+    case settings, connection, request, invalid, storage, busy, model, timeout
     var errorDescription: String? {
         switch self {
         case .settings: "Add the Google iOS client to Local.xcconfig and rebuild."
         case .connection: "Connect Google Health again and allow all four read permissions."
         case .request: "Google Health couldn't refresh. Check your connection and try again."
+        case .timeout: "Sync took too long. Check your connection and try again."
         case .invalid: "Google returned incomplete or unexpected data. Try syncing again."
         case .storage: "Unlock your phone and check available storage."
         case .model: "Apple Intelligence is unavailable. Use the chart controls in Air Offline or enable Apple Intelligence on a compatible iPhone."
@@ -82,7 +83,22 @@ actor Download {
     }
 
     typealias Fetch = @Sendable (URLRequest) async throws -> Data
-    func collect(token: String, fetch: @escaping Fetch = { try await GoogleTransport.send($0) }) async throws -> Data {
+    func collect(token: String, timeout: Duration = .seconds(90),
+                 fetch: @escaping Fetch = { try await GoogleTransport.send($0) }) async throws -> Data {
+        // Individual request timeouts don't bound a paginated, multi-report download.
+        try await withThrowingTaskGroup(of: Data.self) { group in
+            group.addTask { try await self.download(token:token, fetch:fetch) }
+            group.addTask {
+                try await Task.sleep(for:timeout)
+                throw AirError.timeout
+            }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw AirError.request }
+            return result
+        }
+    }
+
+    private func download(token: String, fetch: @escaping Fetch) async throws -> Data {
         for start in stride(from: 0, to: kinds.count, by: 4) {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for kind in kinds.dropFirst(start).prefix(4) {
@@ -100,6 +116,7 @@ actor Download {
         for _ in 0..<20 {
             try Task.checkCancellation()
             let data = try await fetch(page(kind, cursor, token))
+            try Task.checkCancellation()
             guard let json = String(data: data, encoding: .utf8) else { throw AirError.invalid }
             cursor = try call("receivePage", [kind, json])
             if cursor.isEmpty { return }
