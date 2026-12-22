@@ -1,4 +1,5 @@
 *.json
+*.key
 .env*
 .dev.vars*
 .wrangler/

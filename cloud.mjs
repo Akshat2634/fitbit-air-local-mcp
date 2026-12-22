@@ -25,7 +25,7 @@ function cloudHandler(env,request) {
   if (!hashes?.length || !hashes.every(h=>/^[0-9a-f]{64}$/.test(h)) ||
       !/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(grant?.client_id) ||
       ![grant?.client_secret,grant?.refresh_token].every(x=>typeof x==='string' && x.length))
-    throw new Error('Missing or invalid Cloud Run secrets or key hashes.')
+    throw new Error('Missing or invalid hosted bridge secrets or key hashes.')
   const {client_id,client_secret,refresh_token}=grant
   const keys=hashes.map(h=>Buffer.from(h,'hex'))
   const read=async(p,signal)=>report(p,await readWithGrant(p,{client_id,client_secret},refresh_token,signal,request))
