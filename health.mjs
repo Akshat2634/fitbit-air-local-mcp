@@ -16,7 +16,7 @@ function midnight(date) {
   return {date:{year,month,day},time:{hours:0,minutes:0,seconds:0,nanos:0}}
 }
 
-export function plan(args = {}, now = new Date(), group) {
+export function plan(args = {}, now = new Date(), group, timeZone) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
       Object.keys(args).some(k => !['days','metric','includeToday'].includes(k)))
     throw new BridgeError('Invalid arguments.')
@@ -27,7 +27,9 @@ export function plan(args = {}, now = new Date(), group) {
       !['steps','sleep','both'].includes(metric) || typeof includeToday !== 'boolean')
     throw new BridgeError('Choose steps, sleep or both, and 1 to 14 days.')
   // Anchor today to the local calendar. Date-only arithmetic must survive DST.
-  const today = iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
+  // Workers run on UTC even when the owner lives in a different time zone.
+  const today = timeZone ? new Intl.DateTimeFormat('sv-SE',{timeZone}).format(now)
+    : iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
   const end = shift(today, includeToday ? 1 : 0)
   const dates = Array.from({length:days}, (_,i) => shift(end, i-days))
   if (group) {

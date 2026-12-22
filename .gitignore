@@ -1,5 +1,7 @@
 *.json
 .env*
+.dev.vars*
+.wrangler/
 *.log
 .DS_Store
 *.sealed

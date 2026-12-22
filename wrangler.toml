@@ -1,0 +1,12 @@
+name = "fitbit-air-mcp"
+main = "worker.mjs"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[vars]
+TZ = "Asia/Kolkata"
+
+[observability]
+enabled = false

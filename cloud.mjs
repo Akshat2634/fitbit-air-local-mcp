@@ -5,8 +5,20 @@ import {fileURLToPath} from 'node:url'
 import {dispatch,current,legacy} from './mcp.mjs'
 import {report,readWithGrant} from './health.mjs'
 
-// Single owner. Each client gets its own random key. Only digests reach Cloud Run.
+// Single owner. Each client gets its own random key. Only digests reach the server.
 export function cloudServer(env,request=fetch) {
+  return createServer({requestTimeout:15000,maxHeaderSize:16384},cloudHandler(env,request))
+}
+
+// A bindings-only update can reuse a Worker isolate. Read secrets per request.
+export function workerHandler(env,request=fetch) {
+  return async(req,res)=>{
+    try { await cloudHandler(env,(url,init)=>request(url,{...init,redirect:'manual'}))(req,res) }
+    catch { res.writeHead(503,{'Cache-Control':'no-store'}).end() }
+  }
+}
+
+function cloudHandler(env,request) {
   let grant
   try { grant=JSON.parse(env.CLOUD_GRANT) } catch {}
   const hashes=env.MCP_KEY_HASHES?.split(':')
@@ -18,7 +30,7 @@ export function cloudServer(env,request=fetch) {
   const keys=hashes.map(h=>Buffer.from(h,'hex'))
   const read=async(p,signal)=>report(p,await readWithGrant(p,{client_id,client_secret},refresh_token,signal,request))
 
-  return createServer({requestTimeout:15000,maxHeaderSize:16384},async(req,res)=>{
+  return async(req,res)=>{
     const headers=req.headers
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
@@ -63,14 +75,14 @@ export function cloudServer(env,request=fetch) {
           (version===current && (headers['mcp-method']!==msg?.method ||
           (msg?.method==='tools/call' && headers['mcp-name']!==msg?.params?.name)))))
         return fail(-32020,'Header mismatch')
-      const reply=await dispatch(msg,read,controller.signal)
+      const reply=await dispatch(msg,read,controller.signal,false,undefined,env.TZ)
       if (controller.signal.aborted) return
       if (!reply) return send(202)
       if (reply.error?.code===-32600) return send(400,reply)
       if (version===current && reply.error?.code===-32601) return send(404,reply)
       send(200,reply)
     } catch { send(500) }
-  })
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

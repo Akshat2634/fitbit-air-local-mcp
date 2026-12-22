@@ -23,6 +23,8 @@ The build runs the dashboard calculation tests and signs the app locally. Keep t
 
 ## Online assistants from a phone
 
+For a hosted setup with the Mac off, see [Cloudflare Workers Free](WORKERS.md). Each authorized client can query Google Health directly through the bridge, independently of the Mac viewer.
+
 After installing the local connector below, reopen both desktop apps when convenient. Leave the Mac awake, online and signed in with the login Keychain available.
 
 1. **ChatGPT** — In ChatGPT on the Mac, open Settings → Connections → Control this Mac or PC → Set up or Add. Review the wider remote access permissions and pair only your own phone. Scan the QR code and sign in to the same account and workspace. In the iOS app open Codex (or Remote), then choose the Mac. [Availability depends on rollout and workspace settings](https://learn.chatgpt.com/docs/mobile).
