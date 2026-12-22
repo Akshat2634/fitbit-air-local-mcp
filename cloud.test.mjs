@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {createHash,randomBytes} from 'node:crypto'
 import {spawnSync} from 'node:child_process'
-import {cloudServer} from './cloud.mjs'
+import {createServer} from 'node:http'
+import {cloudServer,workerHandler} from './cloud.mjs'
 import {current} from './mcp.mjs'
 
 const keys=[randomBytes(32).toString('hex'),randomBytes(32).toString('hex')]
@@ -14,8 +15,8 @@ const env={
 const rpc=(method,params={})=>({jsonrpc:'2.0',method,params,id:1})
 const name='google_wearable_summary'
 const call=rpc('tools/call',{name,arguments:{days:1,metric:'steps',includeToday:false}})
-async function setup(t,request) {
-  const server=cloudServer(env,request)
+async function setup(t,request,bindings) {
+  const server=bindings ? createServer(workerHandler(bindings,request)) : cloudServer(env,request)
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   t.after(()=>server.close())
@@ -24,6 +25,25 @@ async function setup(t,request) {
     body:method==='GET'?undefined:typeof msg==='string'?msg:JSON.stringify(msg)
   })
 }
+
+test('a warm Worker rejects a revoked key, does not follow redirects and fails closed',async t=>{
+  const bindings={...env}
+  let calls=0, redirect
+  const send=await setup(t,async(url,init)=>{
+    calls++
+    redirect=init.redirect
+    return Response.redirect('https://example.org/')
+  },bindings)
+  assert.equal((await send(rpc('tools/list'))).status,200)
+  bindings.MCP_KEY_HASHES=env.MCP_KEY_HASHES.split(':')[1]
+  assert.equal((await send()).status,401)
+  const reply=await send(call,{authorization:'Bearer '+keys[1]})
+  assert.equal((await reply.json()).result.isError,true)
+  assert.equal(redirect,'manual')
+  bindings.CLOUD_GRANT=''
+  assert.equal((await send()).status,503)
+  assert.equal(calls,1)
+})
 
 test('startup fails closed without valid secrets or bearer digests',()=>{
   for (const bad of [{CLOUD_GRANT:'bad'},{CLOUD_GRANT:'{}'},{MCP_KEY_HASHES:''},{MCP_KEY_HASHES:'a'.repeat(63)}])
@@ -88,6 +108,12 @@ test('Cloud Run calendar follows TZ across the UTC day boundary',()=>{
     const result=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:new URL('.',import.meta.url),env:{TZ},encoding:'utf8'})
     assert.equal(result.stdout.trim(),expected)
   }
+})
+
+test('Worker uses the owner’s local calendar even when the runtime uses UTC',()=>{
+  const code="import {plan} from './health.mjs'; console.log(plan({days:1,includeToday:false},new Date('2026-12-21T19:00:00Z'),'sleep','Asia/Kolkata').start)"
+  const result=spawnSync(process.execPath,['--input-type=module','-e',code],{cwd:new URL('.',import.meta.url),env:{TZ:'UTC'},encoding:'utf8'})
+  assert.equal(result.stdout.trim(),'2026-12-21')
 })
 
 test('hosted detailed reports require a renewed grant and expose no raw samples',async t=>{

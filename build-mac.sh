@@ -6,7 +6,7 @@ dest=${1:-Fitbit Air Offline.app}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Fitbit Air Offline.app"
-compile=(swiftc -sdk "$(xcrun --show-sdk-path)" -parse-as-library -target "$(uname -m)-apple-macosx26.0" -module-cache-path "$tmp/cache" AirOffline.swift)
+compile=(swiftc -sdk "$(xcrun --show-sdk-path)" -parse-as-library -target "$(uname -m)-apple-macosx26.0" -module-cache-path "$tmp/cache" Wearable.swift AirOffline.swift)
 "${compile[@]}" -D TEST -o "$tmp/Check"
 "$tmp/Check"
 "${compile[@]}" -o "$tmp/AirOffline"

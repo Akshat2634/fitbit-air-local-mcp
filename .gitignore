@@ -1,8 +1,16 @@
 *.json
+*.key
 .env*
+.dev.vars*
+.wrangler/
 *.log
 .DS_Store
 *.sealed
 *.pdf
 *.app/
 __pycache__/
+iOS/Local.xcconfig
+xcuserdata/
+*.xcuserstate
+DerivedData/
+!iOS/Assets.xcassets/**/Contents.json

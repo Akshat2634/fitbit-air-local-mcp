@@ -16,7 +16,7 @@ function midnight(date) {
   return {date:{year,month,day},time:{hours:0,minutes:0,seconds:0,nanos:0}}
 }
 
-export function plan(args = {}, now = new Date(), group) {
+export function plan(args = {}, now = new Date(), group, timeZone) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
       Object.keys(args).some(k => !['days','metric','includeToday'].includes(k)))
     throw new BridgeError('Invalid arguments.')
@@ -27,7 +27,9 @@ export function plan(args = {}, now = new Date(), group) {
       !['steps','sleep','both'].includes(metric) || typeof includeToday !== 'boolean')
     throw new BridgeError('Choose steps, sleep or both, and 1 to 14 days.')
   // Anchor today to the local calendar. Date-only arithmetic must survive DST.
-  const today = iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
+  // Workers run on UTC even when the owner lives in a different time zone.
+  const today = timeZone ? new Intl.DateTimeFormat('sv-SE',{timeZone}).format(now)
+    : iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
   const end = shift(today, includeToday ? 1 : 0)
   const dates = Array.from({length:days}, (_,i) => shift(end, i-days))
   if (group) {
@@ -70,31 +72,40 @@ function localTime(time,offset) {
   return new Date(end + seconds*1000).toISOString().slice(0,19)
 }
 
-async function* pages(p, token, kind, request, signal) {
-  let pageToken
+// Also used by the iOS transport via Apple's JavaScriptCore.
+function pageSpec(p,kind,pageToken) {
   const method=operation(kind)
   const rollup=method==='dailyRollUp'
   const suffix=method==='list'?'':':'+method
+  const url=base+kind+'/dataPoints'+suffix
+  const fields = {dataSourceFamily:family,...(pageToken ? {pageToken} : {})}
+  if (rollup) {
+    return {url,rollup,body:{...fields, range:{start:midnight(p.start),end:midnight(p.end)},windowSizeDays:1}}
+  } else {
+    const filterKey=kind.startsWith('daily-')?'date':sampleTypes.has(kind)?'sample_time.civil_time':
+      kind==='sleep'?'interval.civil_end_time':'interval.civil_start_time'
+    const field=kind.replaceAll('-','_')+'.'+filterKey
+    if (sampleTypes.has(kind)) fields.pageSize=10000
+    return {url,rollup,query:{...fields,filter:field+' >= "'+p.start+'" AND '+field+' < "'+p.end+'"'}}
+  }
+}
+
+async function* pages(p, token, kind, request, signal) {
+  let pageToken
   for (let page = 0; page < 20; page++) {
-    const url = new URL(base+kind+'/dataPoints'+suffix)
+    const spec=pageSpec(p,kind,pageToken)
+    const url=new URL(spec.url)
     const options = {headers:{Authorization:'Bearer '+token, Accept:'application/json'},
       signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]), redirect:'error'}
-    const fields = {dataSourceFamily:family,...(pageToken ? {pageToken} : {})}
-    if (rollup) {
-      options.method = 'POST'
-      options.headers['Content-Type'] = 'application/json'
-      options.body = JSON.stringify({...fields, range:{start:midnight(p.start),end:midnight(p.end)},windowSizeDays:1})
-    } else {
-      const filterKey=kind.startsWith('daily-')?'date':sampleTypes.has(kind)?'sample_time.civil_time':
-        kind==='sleep'?'interval.civil_end_time':'interval.civil_start_time'
-      const field=kind.replaceAll('-','_')+'.'+filterKey
-      if (sampleTypes.has(kind)) fields.pageSize=10000
-      url.search = new URLSearchParams({...fields,filter:field+' >= "'+p.start+'" AND '+field+' < "'+p.end+'"'})
-    }
+    if (spec.rollup) {
+      options.method='POST'
+      options.headers['Content-Type']='application/json'
+      options.body=JSON.stringify(spec.body)
+    } else url.search=new URLSearchParams(spec.query)
     const res = await request(url, options)
     if (!res.ok) throw new BridgeError('Google Health '+kind+' request failed (HTTP '+Number(res.status)+'). Check the API, profile and read permissions.')
     const data = await res.json()
-    const items = data[rollup ? 'rollupDataPoints' : 'dataPoints'] ?? []
+    const items = data[spec.rollup ? 'rollupDataPoints' : 'dataPoints'] ?? []
     valid(Array.isArray(items))
     yield* items
     pageToken = data.nextPageToken
@@ -105,13 +116,23 @@ async function* pages(p, token, kind, request, signal) {
 }
 
 async function detail(p,kind,token,request,signal,archive) {
+  const parser=detailParser(p,kind,archive)
+  for await (const point of pages(p,token,kind,request,signal)) parser.add(point)
+  return parser.finish()
+}
+
+function detailParser(p,kind,archive) {
   const key=kind.replace(/-([a-z0-9])/g,(_,c)=>c.toUpperCase())
   const seen=new Set(), records=[], totals=new Map()
   const rollup=operation(kind)==='dailyRollUp'
-  for await (const point of pages(p,token,kind,request,signal)) {
+  function add(point) {
+    valid(point && typeof point==='object' && !Array.isArray(point))
+    if (rollup) {
+      valid(Object.keys(point).every(k=>k===key || k==='civilStartTime' || k==='civilEndTime'))
+    }
     const v=point[key]
-    if (rollup && v==null) continue
-    valid(v && typeof v==='object')
+    const empty=rollup && !Object.hasOwn(point,key)
+    valid(empty || (v && typeof v==='object' && !Array.isArray(v)))
     let date, start, end
     if (rollup) date=civilDate(point.civilStartTime?.date)
     else if (kind.startsWith('daily-')) date=civilDate(v.date)
@@ -126,9 +147,10 @@ async function detail(p,kind,token,request,signal,archive) {
     if (rollup || kind.startsWith('daily-')) {
       valid(!seen.has(date))
       seen.add(date)
+      if (empty) return
     } else if (!sampleTypes.has(kind)) {
       const id=point.dataPointName||point.name||v.interval.startTime+'/'+v.interval.endTime
-      if (seen.has(id)) continue
+      if (seen.has(id)) return
       seen.add(id)
     }
     if (archive && sampleTypes.has(kind)) {
@@ -145,10 +167,13 @@ async function detail(p,kind,token,request,signal,archive) {
       if (JSON.stringify(values)!=='{}') records.push({date,...(start && {start,end}),...values})
     }
   }
-  for (const [date,stats] of totals) {
-    if (Object.keys(stats).length) records.push({date,...stats})
+  function finish() {
+    for (const [date,stats] of totals) {
+      if (Object.keys(stats).length) records.push({date,...stats})
+    }
+    return {kind,records:records.sort((a,b)=>a.date.localeCompare(b.date))}
   }
-  return {kind,records:records.sort((a,b)=>a.date.localeCompare(b.date))}
+  return {add,finish}
 }
 
 export async function readDetails(p,token,request,signal,archive) {
@@ -244,4 +269,37 @@ export async function readWithGrant(p,client,refresh_token,signal,request=fetch,
   if (data.refresh_token && data.refresh_token!==refresh_token)
     throw new BridgeError('Google rotated the credential. Reconnect Google Health.')
   return read(p,data.access_token,request,signal)
+}
+
+export function dashboard(data) {
+  const kinds=new Map(Object.values(data.groups).flat().map(r=>[r.kind,r.records]))
+  const rows=data.dates.map(date=>{
+    const all=kind=>kinds.get(kind)?.filter(r=>r.date===date)??[]
+    const first=kind=>all(kind)[0]??{}
+    const total=(rows,field)=>rows.length && rows.every(r=>r[field]!=null) ?
+      rows.reduce((n,r)=>n+r[field],0):undefined
+    const sleep=all('sleep')
+    const stage=type=>total(sleep.map(r=>r.stages?.find(s=>s.type===type)??{}),'minutes')
+    const meters=first('distance').millimeters
+    const values={
+      Steps:first('steps').count,
+      Sleep:total(sleep,'minutesAsleep'),
+      'Resting heart rate':first('daily-resting-heart-rate').beatsPerMinute,
+      HRV:first('daily-heart-rate-variability').averageHeartRateVariabilityMilliseconds,
+      Distance:meters==null?undefined:meters/1e6,
+      'Active energy':first('active-energy-burned').kcal,
+      'Total energy':first('total-calories').kcal,
+      'Active minutes':total(first('active-minutes').levels??[],'minutes'),
+      'Workout minutes':total(all('exercise'),'activeSeconds')/60,
+      'Deep sleep':stage('DEEP'),'REM sleep':stage('REM'),'Light sleep':stage('LIGHT'),
+      Awake:total(sleep,'minutesAwake'),
+      'Average heart rate':first('heart-rate').beatsPerMinuteAvg,
+      'Blood oxygen':first('daily-oxygen-saturation').averagePercentage,
+      'Breathing rate':first('daily-respiratory-rate').breathsPerMinute,
+      'Skin temperature change':first('daily-sleep-temperature-derivations').changeFromBaselineCelsius,
+      'VO2 max':first('daily-vo2-max').vo2Max
+    }
+    return {date,values:Object.fromEntries(Object.entries(values).filter(([,v])=>Number.isFinite(v)))}
+  })
+  return {saved:data.saved,rows}
 }

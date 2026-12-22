@@ -180,10 +180,10 @@ export async function connect(path,p,signal,{ask=confirm,auth=authorize,store=ke
 // Obtain a fresh grant. Never copy a saved Mac credential into the cloud setup.
 export async function prepareCloud(path,output,signal,{ask=confirm,auth=authorize}={}) {
   const client=await desktopClient(path)
-  const message='Create a private Google Health grant file for Cloud Run?\n\n'+
+  const message='Create a private Google Health grant file for the hosted MCP bridge?\n\n'+
     'This grants ongoing read access to activity, sleep, health measurements and irregular rhythm notifications. Anyone with the file can read these categories. '+
     'If deployed, the server will share wearable reports with anyone holding a bridge key. '+
-    'Keep the file outside synced folders and remove it after storing it in Secret Manager. '+
+    'Keep the file outside synced folders and remove it after saving it in your hosting provider’s secret store. '+
     'This step signs in to Google and writes a local file only.\n\nDestination: '+output
   if (!await ask(message,'Create grant',signal)) throw new BridgeError('Grant cancelled.')
   const {refresh}=await auth(client,allScopes,signal,launch,fetch,true)

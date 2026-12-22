@@ -2,25 +2,9 @@
 
 **Feasibility review • 21 December 2026**
 
-The useful first feature is a private answer to a question like “What did my last seven complete days look like?” The Air already syncs with Google Health. Let Google keep the history. Read a bounded window when asked, and let the owner choose between per-report approval and ongoing access. This avoids maintaining another health database.
+This is the original feasibility review. For the combined implementation, see [Architecture](ARCHITECTURE.md) and the [client setup matrix](README.md#choose-a-setup). The hosted Worker and the iPhone app can operate independently of the Mac.
 
-## What connects to what
-
-```text
-Fitbit Air → Google Health app → Google Health cloud
-                                        ↓ OAuth + read-only v4 queries
-                                 Mac • Fitbit Air Local MCP
-                                        ↓ daily and session reports
-                             Eight live tools + paired snapshot reader
-                              ↙                      ↘
-                Local ChatGPT/Codex host       Claude Desktop
-
-Apple Health → any separately authorized Apple Health integration
-```
-
-Google and the selected AI service are still online. The bridge runs on the Mac. Each host launches its own process. Paired clients share one Keychain grant. The bridge never reads HealthKit or Health Connect. Separate sources can still meet in the assistant’s context if both are enabled, so use separate conversations and disable the unused connector when isolation matters. For stronger isolation, use separate workspaces or profiles without shared memory.
-
-### The detail that makes separation work
+## Wearable source selection
 
 Google Health can ingest data uploaded from [connected mobile stores](https://developers.google.com/health/data-management/sync/local-datastores). Simply querying Google Health does not guarantee Google wearable provenance.
 
@@ -45,12 +29,6 @@ Use the full resource name `users/me/dataSourceFamilies/google-wearables` on **e
 
 These are documentation comparisons. I did not run or audit the community servers. I found no direct Fitbit Air integration in the available plugin search. [ChatGPT Health](https://help.openai.com/en/articles/20001036-health-in-chatgpt) lists Apple Health and Android Health Connect among its connections. [Claude's Android integration](https://support.claude.com/en/articles/11869629-use-claude-with-android-apps) also uses Health Connect. Neither route is needed here.
 
-## Client choices
-
-- **Official mobile apps via Mac.** [ChatGPT Codex](https://learn.chatgpt.com/docs/mobile) and [Claude Cowork](https://support.claude.com/en/articles/15520349-use-claude-cowork-on-web-desktop-and-mobile) can use a connected Mac. The local transport uses stdio. Paired access requires explicit consent and stores a refresh token in Keychain. External Testing grants expire after seven days.
-- **Cloud Run.** The [optional service](CLOUD_RUN.md) runs the same report logic over authenticated Streamable HTTP. [Claude remote connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), Codex and the Responses API can send a bearer key. A cloud provider now processes the report and holds a separate Google grant.
-- **Regular ChatGPT.** [Custom MCP](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) is web-only. [Its sign-in choices](https://developers.openai.com/api/docs/guides/custom-mcp-server) would require adding OAuth to protect this service. Never disable authentication to get a connection working. [Custom GPTs are retiring](https://help.openai.com/en/articles/8554407-gpts-in-chatgpt).
-
 ## Implementation choices
 
 | Question | API operation | What the assistant receives |
@@ -60,12 +38,6 @@ These are documentation comparisons. I did not run or audit the community server
 | How much sleep? | [sleep reconcile](https://developers.google.com/health/data-types/sleep) by civil end time. Google rejects this source selector on sleep list. | Minutes asleep by wake date, with naps. The separate sleep tool adds local times, stage totals and counts |
 
 [Google's scope list](https://developers.google.com/health/scopes) defines category permissions. Paired and hosted connections request four read-only categories. Interactive requests ask for the categories used by that report. It uses [desktop OAuth with PKCE](https://developers.google.com/identity/protocols/oauth2/native-app), a random state and a temporary loopback port. The tools cannot choose arbitrary URLs, read files, modify records or request raw responses. See the [metric inventory](README.md#choose-a-report) for coverage.
-
-## What I would build next
-
-1. **Validate the two numbers.** Compare the same three completed dates on the Air and in the local preview. Include one nap or missing day if available. Use the synthetic consent tests to verify refusal. Paired mode shares without a bridge prompt. Check another time zone after travel. A mismatch merits checking the source filter, end date, sleep definition and sync delay before changing code.
-2. **Add a compact comparison.** Compute two seven-day means locally with observed-day counts. Offer an aggregates-only response so a model can explain trends without receiving daily values. Do not promise proprietary scores that are absent from the [published type catalog](https://developers.google.com/health/data-types).
-3. **Only add background sync for an identified need.** The optional offline viewer uses an explicit full refresh and encrypted local storage. A successful refresh replaces all saved dates, including corrections and deletions. Previously exported files remain independent. The app and saved MCP results show the sync time. Review [Google’s storage terms](https://developers.google.com/health/policies/health-api-developer-terms-and-conditions) before caching at a different granularity. [Webhooks](https://developers.google.com/health/webhooks) require a reachable verification and notification endpoint. On-demand reads avoid that infrastructure.
 
 ## Before distributing it
 

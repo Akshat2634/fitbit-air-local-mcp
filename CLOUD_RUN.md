@@ -1,13 +1,13 @@
 # Optional Google Cloud Run setup
 
-This is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all eight reports for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
+For the tested Cloudflare deployment, use the [Worker guide](WORKERS.md). This alternative is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all eight reports for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
 
 | Client | How to use the hosted version |
 | --- | --- |
 | Claude mobile, web and desktop | Add a [remote connector](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) on your personal account. The Mac can be off. |
 | OpenAI Codex | Set up [Streamable HTTP with a bearer key](https://developers.openai.com/codex/mcp) on any compatible host. Phone access to a paired Mac still requires that Mac online. |
 | OpenAI Responses API | A trusted backend can pass [MCP headers](https://developers.openai.com/api/reference/resources/responses/methods/create). Separate API charges apply. |
-| ChatGPT mobile chat and ChatGPT web | [Direct mobile custom MCP is unavailable](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). Eligible web accounts would need an [OAuth integration](https://developers.openai.com/api/docs/guides/custom-mcp-server) in front of this keyed endpoint. |
+| ChatGPT mobile chat and ChatGPT web | [Direct mobile custom MCP is unavailable](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). See [hosted client compatibility](WORKERS.md#connect) before attempting a web connection. |
 
 ## Cost and trust
 
@@ -38,6 +38,7 @@ gcloud iam service-accounts create "$SERVICE" --project="$PROJECT"
 ```sh
 DIR="$HOME/Library/Application Support/Fitbit Air Local MCP"
 umask 077
+mkdir -p "$DIR"
 GRANT_DIR="$(mktemp -d "$DIR/cloud.XXXXXXXX")"
 node bridge.mjs prepare-cloud "$DIR/cloud-client.json" "$GRANT_DIR/grant.json"
 gcloud secrets create fitbit-air-grant --project="$PROJECT" --replication-policy=automatic --data-file="$GRANT_DIR/grant.json"
@@ -46,7 +47,7 @@ gcloud secrets add-iam-policy-binding fitbit-air-grant --project="$PROJECT" --me
 
 Confirm the first secret version exists in Secret Manager, then remove the temporary grant file and its empty directory. The runtime identity needs access only to that secret. Never copy the Mac Keychain entry, print the grant, or upload the whole source directory without its allowlist.
 
-3. For each connector generate **32 random bytes encoded as 64 lowercase hex characters** using a password manager or secure random generator. Save each key separately. On macOS, this command copies a fresh value to the clipboard without displaying it. Use only on a trusted device with clipboard sync and history disabled. Save the key in your password manager, record the printed SHA-256 digest for the deployment and clear the clipboard. Repeat for the second client. Only the digests go into the service configuration.
+3. For each connector generate **32 random bytes encoded as 64 lowercase hex characters** using a password manager or secure random generator. Save each key separately. On macOS, this command copies a fresh value to the clipboard without displaying it. Use only on a trusted device with clipboard sync and history disabled. Save the key in your password manager, record the printed SHA-256 digest for the deployment and clear the clipboard. Repeat for each additional client. Only the digests go into the service configuration.
 
 ```sh
 node -e 'const c=require("node:crypto"),k=c.randomBytes(32).toString("hex");require("node:child_process").execFileSync("/usr/bin/pbcopy",{input:k});console.log(c.createHash("sha256").update(k).digest("hex"))'

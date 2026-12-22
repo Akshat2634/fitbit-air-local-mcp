@@ -36,7 +36,7 @@ const savedTool={
 }
 export const safe = e => e instanceof BridgeError ? e.message : 'Request failed. Check sign-in, local permissions and network access.'
 
-export async function dispatch(req,read,signal,demo=false,offline) {
+export async function dispatch(req,read,signal,demo=false,offline,timeZone) {
   const respond = msg => ({jsonrpc:'2.0',...msg})
   const {id,method,params={}} = req ?? {}
   const error = (code,message,data) => respond({id:id ?? null,error:{code,message,data}})
@@ -68,7 +68,7 @@ export async function dispatch(req,read,signal,demo=false,offline) {
       if (!Object.keys(descriptions).includes(report) || !Number.isInteger(days) || days<1 || days>14 || Object.keys(extra).length)
         return result('Choose a saved report and 1 to 14 days.',true)
       query={saved:report,days}
-    } else query = plan(params.arguments,new Date(),selected?.group)
+    } else query = plan(params.arguments,new Date(),selected?.group,timeZone)
   }
   catch (e) { return result(safe(e),true) }
   try {
