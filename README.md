@@ -2,7 +2,11 @@
 
 Ask about Fitbit Air activity, workouts, sleep, fitness, heart rate and recovery from Google Health in Claude or OpenAI clients. The bridge reads on demand, filters to Google and Fitbit wearables, and leaves Apple Health and Android Health Connect alone. It runs on Node.js 22+ with no npm packages, database, background sync or AI API key of its own.
 
-## Offline on Mac and iPhone
+## Air Offline for iPhone
+
+The independent iOS 26+ app reads Google Health directly. Its 14-day dashboard, seven reports, offline questions and Shortcuts run on the phone. No Mac, server, Apple Health permission or AI subscription is required for daily use. Build and install from a Mac using [the iPhone guide](iOS/README.md).
+
+## Mac viewer and optional PDF export
 
 Install the paired bridge below first. The optional Mac viewer requires macOS 26+, the matching Xcode Command Line Tools and Node in /opt/homebrew/bin or /usr/local/bin. The phone export uses ReportLab, pypdf and cryptography in /usr/bin/python3. The MCP bridge itself needs only Node.
 
