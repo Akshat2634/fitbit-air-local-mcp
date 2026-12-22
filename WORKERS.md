@@ -6,7 +6,7 @@ This single-owner MCP server fetches Google and Fitbit wearable data from Google
 
 Use the HTTPS address printed by Wrangler with `/mcp` appended. Use one random key per assistant. Keep keys out of chat, URLs and source control.
 
-* **Claude** — In Settings → Connectors, add a custom connector using the HTTPS address. Use the request header `Authorization` with the value `Bearer <client key>`. Use the credential field for the key. Select the connector in a new mobile conversation and ask for yesterday’s steps and sleep. See [Claude's setup guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+* **Claude** — In your personal account, open Settings → Connectors and add a custom connector using the HTTPS address. Choose **API key**, then **Authorization: Bearer**. Paste only Claude’s key into the credential field. Claude adds the prefix. Select the connector in a new mobile conversation and ask for yesterday’s steps and sleep. See [Claude's setup guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 * **OpenAI** — [Codex and the Responses API](CLOUD_RUN.md#connect-the-apps) can use the same endpoint with their own bearer key. [ChatGPT mobile chat](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) does not accept a private MCP endpoint directly.
 * **Muse** — [Meta supports custom connectors](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/). Confirm private credential storage and authenticated MCP support before connecting. Do not paste a key into a message.
 
