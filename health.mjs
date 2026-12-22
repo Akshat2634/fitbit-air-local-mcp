@@ -129,13 +129,10 @@ function detailParser(p,kind,archive) {
     valid(point && typeof point==='object' && !Array.isArray(point))
     if (rollup) {
       valid(Object.keys(point).every(k=>k===key || k==='civilStartTime' || k==='civilEndTime'))
-      if (!Object.hasOwn(point,key)) {
-        valid(p.dates.includes(civilDate(point.civilStartTime?.date)))
-        return
-      }
     }
     const v=point[key]
-    valid(v && typeof v==='object' && !Array.isArray(v))
+    const empty=rollup && !Object.hasOwn(point,key)
+    valid(empty || (v && typeof v==='object' && !Array.isArray(v)))
     let date, start, end
     if (rollup) date=civilDate(point.civilStartTime?.date)
     else if (kind.startsWith('daily-')) date=civilDate(v.date)
@@ -150,6 +147,7 @@ function detailParser(p,kind,archive) {
     if (rollup || kind.startsWith('daily-')) {
       valid(!seen.has(date))
       seen.add(date)
+      if (empty) return
     } else if (!sampleTypes.has(kind)) {
       const id=point.dataPointName||point.name||v.interval.startTime+'/'+v.interval.endTime
       if (seen.has(id)) return

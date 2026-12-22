@@ -89,6 +89,14 @@ actor Library {
         }
     }
 
+    // A download can finish after midnight with the previous day's window.
+    static func coversYesterday(_ lastDate: String?, now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: now) else { return false }
+        return lastDate == yesterday.formatted(Date.ISO8601FormatStyle(timeZone:timeZone).year().month().day())
+    }
+
     func sync(ifStale: Bool = false) async throws {
         if let refresh { return try await refresh.value }
         guard !connecting else { throw AirError.busy }
@@ -96,7 +104,9 @@ actor Library {
         let google = try Google()
         try credential.verify(google)
         if ifStale, let saved = try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
-           (0..<3600).contains(Date().timeIntervalSince(saved)), Calendar.current.isDateInToday(saved) { return }
+           (0..<3600).contains(Date().timeIntervalSince(saved)),
+           let copy = try? credential.open(Data(contentsOf:file)),
+           Self.coversYesterday(copy.rows.last?.date) { return }
         try await refreshOnce {
             try await self.update(credential, google)
         }

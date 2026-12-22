@@ -3,6 +3,12 @@ import Foundation
 @main struct Tests {
     static func main() async throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+        let midnight = ISO8601DateFormatter().date(from: "2026-12-21T18:30:30Z")!
+        let india = TimeZone(identifier: "Asia/Kolkata")!
+        precondition(!Library.coversYesterday("2026-12-20", now:midnight, timeZone:india))
+        precondition(Library.coversYesterday("2026-12-21", now:midnight, timeZone:india))
+        precondition(Library.coversYesterday("2026-12-20", now:midnight, timeZone:.gmt))
+        precondition(!Library.coversYesterday(nil, now:midnight, timeZone:india))
         let engine = try Download(resources: directory)
         let family = "users/me/dataSourceFamilies/google-wearables"
         let bytes = try await engine.collect(token: "synthetic") { request in

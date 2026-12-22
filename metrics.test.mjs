@@ -45,6 +45,21 @@ test('all report paths are read only and enforce wearable provenance, time bound
     access_token:'fake',scope:allScopes.slice(0,2).join(' ')}),assert.fail),/Reconnect/)
 })
 
+test('missing rollup windows still reserve their date across pages',async()=>{
+  const empty={civilStartTime:{date}}, full={...empty,steps:{countSum:'0'}}
+  for (const windows of [[empty],[empty,full],[full,empty],[empty,empty]]) {
+    const rows=await readHealth(make('activity'),'fake',async(url,options)=>{
+      if (!url.pathname.includes('/steps/')) return Response.json({})
+      const next=JSON.parse(options.body).pageToken
+      return Response.json({rollupDataPoints:[windows[next?1:0]],
+        nextPageToken:!next && windows.length===2?'second':undefined})
+    })
+    const steps=rows.find(row=>row.kind==='steps')
+    if (windows.length===1) assert.deepEqual(steps.records,[])
+    else assert.match(steps.error,/validation failed/)
+  }
+})
+
 test('keep session times and stage totals, exclude free text and duplicate sessions',async()=>{
   const p=make('sleep')
   const point={dataPointName:'private-id',sleep:{interval,metadata:{mainSleep:true,externalId:'secret'},
