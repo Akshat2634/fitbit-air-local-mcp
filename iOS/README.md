@@ -13,14 +13,16 @@ Use an iPhone running iOS 26 or later. Apple Intelligence is optional for the da
 
 ## Sync and ask
 
-- Opening the app refreshes data at most once an hour, or when the date changes. **Sync now** requests a full refresh. A failed refresh leaves the previous copy readable. The app also requests background refresh after three hours. The [system chooses when to run it](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app). Enable Background App Refresh in iPhone settings.
+- Opening the app requests a refresh if the saved file is at least an hour old or the saved window no longer ends yesterday in local time. **Sync now** requests a full refresh. A failed download leaves the previous copy intact. The download has a 90-second deadline, separate from sign-in and token refresh. The app also requests background refresh after three hours. The [system chooses when to run it](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app). Enable Background App Refresh in iPhone settings.
 - For a daily routine, open **Shortcuts → Automation → Time of Day**, choose the time and **Run Immediately**, then add **Sync Google wearables** from Air Offline. Try the action manually once to handle permission prompts. The action needs internet. It returns no readings.
 - After a successful sync, try airplane mode. In the app, ask “Which day had the most steps?” or select the measure, calculation and number of days. The on-device model sees the question and measure names. The app calculates the result from dates ending at the last saved day. Check the chosen options. Missing days are excluded from averages.
 - **Ask about saved readings** in Shortcuts requires an unlocked device and available Apple Intelligence. It returns text including the saved timestamp. Keep the result private when combining actions. The Siri phrases are “Sync Air Offline” and “Ask Air Offline”. System voice features may require connectivity. Use typed questions in the app when offline.
 
+Saved reports show projected records as JSON lines. Use the dashboard for charts and calculations.
+
 ## Google setup for a fresh checkout
 
-Create an iOS OAuth client matching the bundle identifier in your own Google Cloud project. Use [Google Health setup](https://developers.google.com/health/setup) and the four [read-only scopes](../README.md#install-the-local-bridge). Google’s [Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en) is single-account and avoids the testing token timer. Its use with these health permissions needs verification through actual sign-in and sync. Keep separate test projects isolated. Leave the Mac OAuth client and credentials on the Mac.
+Create an iOS OAuth client matching the bundle identifier in your own Google Cloud project. Use [Google Health setup](https://developers.google.com/health/setup) and the four [read-only scopes](../README.md#install-the-local-bridge). Google’s [Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en) is single-account and avoids the testing token timer. Initial sign-in and the first on-device sync worked with all four permissions in a personal project. Test subsequent refreshes and background delivery on your device. Keep separate test projects isolated. Leave the Mac OAuth client and credentials on the Mac.
 
 Create a local file named `iOS/Local.xcconfig` with the part of the public iOS client ID before `.apps.googleusercontent.com`:
 

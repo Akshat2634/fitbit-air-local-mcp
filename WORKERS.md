@@ -1,21 +1,77 @@
-# Cloudflare Workers Free
+# Fitbit Air on Cloudflare Workers Free
 
-This single-owner MCP server fetches Google and Fitbit wearable data from Google Health on demand. It has no scheduled job or health database. Each connected client can request all eight live tools, including heart and rhythm reports, in windows of up to 14 days. Anyone holding a client key can do the same. Keep the keys private and use only a personal Cloudflare account you control.
+Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all eight reports**, including heart and rhythm data, for 1–14 days at a time.
 
 ## Connect
 
-Use the HTTPS address printed by Wrangler with `/mcp` appended. Use one random key per assistant. Keep keys out of chat, URLs and source control.
+For an existing deployment, use the HTTPS URL printed by Wrangler with `/mcp` appended. For a new deployment, [prepare the Worker](#deploy-a-worker) first. Give each assistant a different key. Keep keys out of chat, URLs, screenshots, Git and shared workspaces.
 
-* **Claude** — In your personal account, open Settings → Connectors and add a custom connector using the HTTPS address. Choose **API key**, then **Authorization: Bearer**. Paste only Claude’s key into the credential field. Claude adds the prefix. Select the connector in a new mobile conversation and ask for yesterday’s steps and sleep. See [Claude's setup guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
-* **OpenAI** — [Codex and the Responses API](CLOUD_RUN.md#connect-the-apps) can use the same endpoint with their own bearer key. [ChatGPT mobile chat](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) does not accept a private MCP endpoint directly.
-* **Muse** — [Meta supports custom connectors](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/). Confirm private credential storage and authenticated MCP support before connecting. Do not paste a key into a message.
+| Client | How to connect |
+| --- | --- |
+| Claude | In your personal [connector settings](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), choose **Add custom connector**, enter the server URL and name it **Fitbit Air**. Select **API key** and **Authorization: Bearer**. Enter only the raw key in the credential field. |
+| Meta Muse | Ask Muse to create a [custom connector](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/) using the instructions below. Use its private credential prompt. |
+| OpenAI Codex | Have a secret manager provide `FITBIT_MCP_KEY` to the host. Set `URL` to your HTTPS endpoint including `/mcp`. Run `codex mcp add fitbit_air_cloud --url "$URL" --bearer-token-env-var FITBIT_MCP_KEY`. Use a fresh session with the local duplicate disabled. See [Codex MCP](https://developers.openai.com/codex/mcp). |
+| OpenAI Responses API | A trusted backend can pass the bearer header with an [explicit tool allowlist](CLOUD_RUN.md#connect-the-apps). API usage is billed separately. |
+| Regular ChatGPT | [Direct custom MCP is web-only](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). Personal [plugin import](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) and bearer support in this account remain unverified. Do not disable authentication to work around a missing connection option. |
 
-## Deploy or maintain
+### Muse setup
 
-1. Check **Workers plans** in the dashboard and confirm the current plan is Free. Set the owner’s IANA time zone in `wrangler.toml`. Verify the account with `wrangler whoami`. Choose an unused Worker name for a new deployment.
-2. Set up a separate Desktop OAuth client in Google Personal Mode, enable Google Health and authorize the same four read-only scopes as the local bridge. Use the project creator’s account. Follow the local grant steps in [the cloud guide](CLOUD_RUN.md) through `prepare-cloud` only. Skip the GCP hosting steps. Never copy the Mac or iPhone refresh token.
-3. Prepare a private JSON file outside Git and synced folders with two string properties. `CLOUD_GRANT` holds the grant file contents encoded as a string. `MCP_KEY_HASHES` holds colon-separated lowercase SHA-256 hex digests of the individual keys. Generate each key from 32 random bytes formatted as 64 lowercase hex characters and hash that text without a newline.
-4. Run `node --test` and `wrangler deploy --dry-run`. Deploy with `wrangler deploy --secrets-file /private/path/secrets.json`. Verify that both bindings are secrets, remove temporary grant files and check that unauthenticated requests return HTTP 401. Verify tool discovery and a completed day with a valid key. Keep debug logs, previews and request body capture disabled.
-5. To rotate a client, update `MCP_KEY_HASHES` using `wrangler secret put MCP_KEY_HASHES` and verify the old key fails. To stop access, disable the Worker and revoke Google authorization. Revoking a shared Google project may affect other clients in that project.
+Replace the example host with your own. Send only the endpoint and instructions.
 
-Cloudflare processes the requests and Google responses. An assistant may retain results. Review [Google’s data policy](https://developers.google.com/health/policies/health-api-developer-user-data-policy) and your assistant's privacy settings. [Free CPU and request limits](https://developers.cloudflare.com/workers/platform/limits/) can affect large reports. If a request exceeds the limit, try a shorter date range.
+> Create a private read-only custom connector named Fitbit Air. Use Streamable HTTP at https://fitbit-air.example.invalid/mcp. Request the bearer key through the Secure Credentials Store. Use it only for this server. Discover the tools and wait for me to request a report.
+
+If a client asks for JSON, this illustrates the connection. The placeholder is not a key or a promise of automatic variable substitution. Muse's direct JSON import has not been verified. Use a protected credential field for the actual value. Stop if the only option is a chat message.
+
+```json
+{
+  "mcpServers": {
+    "fitbit-air": {
+      "type": "http",
+      "url": "https://fitbit-air.example.invalid/mcp",
+      "headers": { "Authorization": "Bearer <MUSE_KEY>" }
+    }
+  }
+}
+```
+
+## Verify a connection
+
+1. Confirm that the host is yours. From a terminal, run `curl -sS -o /dev/null -w '%{http_code}\\n' -X POST "$URL"` without a key. Expect **401**. Stop if an anonymous request can list tools or read reports.
+2. In one authorized client at a time, check for [eight live tools](README.md#choose-a-report). Discovery alone makes no Google request.
+3. In a new private conversation, ask “Use only Fitbit Air's google_wearable_summary with days 1, metric both and includeToday false. Tell me whether yesterday has both values without showing the numbers.” Confirm the client actually invoked the tool. A missing day may simply lack wearable data.
+4. For a nightly check, request `google_wearable_sleep` with `days: 2` and `includeToday: true`. Compare the main sessions by wake date and keep naps separate. Check that the scheduled run itself finishes in the assistant.
+
+### Investigate missing results
+
+In **Workers & Pages → your Worker → Metrics**, compare [invocations, response codes and subrequests](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/) with the time of a single test. The Worker does not record which key matched. Concurrent traffic cannot be reliably assigned to Claude, Muse or Codex.
+
+| Signal | Meaning and next check |
+| --- | --- |
+| No invocation | Verify the exact host and path and check whether the client requested permission. |
+| HTTP 401, 403 or 404 | Check for a missing or invalid bearer key, a browser Origin header, or an incorrect path. Use a server-side connector. |
+| HTTP 202 | The bridge accepted an MCP notification. It contains no report. |
+| HTTP 200 | Inspect the MCP error or result, including `isError` and any unavailable sections. A successful HTTP exchange can still contain a failed read. |
+| Google subrequests | `oauth2.googleapis.com` exchanges the grant. `health.googleapis.com` reads data. Neither a token exchange nor a successful empty query proves that an assistant received readings. |
+| Worker error or timeout | Verify both secrets, then try a shorter date range. Check [Free plan limits](https://developers.cloudflare.com/workers/platform/limits/). |
+
+Keep Worker logs, previews and request body capture disabled. Cloudflare processes the requests and Google responses. Assistants may retain results. Review [Google’s data policy](https://developers.google.com/health/policies/health-api-developer-user-data-policy) and the receiving provider's settings.
+
+## Deploy a Worker
+
+1. Confirm the Free plan in the personal Cloudflare account and run `wrangler whoami`. Choose an unused name and set the owner's IANA time zone in [wrangler.toml](wrangler.toml). The checked-in example uses `Asia/Kolkata`.
+2. Use a dedicated **Desktop** OAuth client for this server. In [Google Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en), the project creator must own the linked wearable account. Enable the Google Health API and configure the [four read-only scopes](README.md#install-the-local-bridge). This requires no Cloud Run deployment. Never copy a Mac or iPhone refresh token.
+3. On the Mac, save the desktop client in a private unsynced directory outside Git. Run `umask 077`, then `node bridge.mjs prepare-cloud /private/path/cloud-client.json /private/path/grant.json` from the repository. Use a new output filename and complete Google consent. This creates a local file.
+4. Prepare a private JSON file outside Git with the two string fields below. Generate one independent random 32-byte key per client and encode each as 64 lowercase hex characters. Store the keys in a password manager.
+5. Run `node --test` and `wrangler deploy --dry-run`. When ready to publish the authenticated endpoint, run `wrangler deploy --secrets-file /private/path/secrets.json`. Verify the two secret names with `wrangler secret list`, then remove temporary grant and secrets files. [Test the connection](#verify-a-connection) before relying on it.
+
+| Worker binding | Contents |
+| --- | --- |
+| `CLOUD_GRANT` (secret) | The whole grant JSON encoded as a string. It includes the separate Google client ID, client secret and refresh token. |
+| `MCP_KEY_HASHES` (secret) | Colon-separated lowercase SHA-256 hex digests. Hash each 64-character key as text without a newline. Store only the digests on the Worker. |
+| `TZ` (configuration) | Calendar time zone for live queries. This is a public configuration value in the repository. |
+
+## Rotate or stop access
+
+To revoke one assistant, remove its digest, retain the other digests and replace the entire list using `wrangler secret put MCP_KEY_HASHES`. To rotate, include the new digest and update that assistant's credential separately. Verify the old key gets 401 and the retained keys still work. Avoid rolling back to a version containing a revoked key.
+
+To stop all access, disable the Worker, remove the client connections and [revoke the Google grant](https://myaccount.google.com/connections). Check which other clients use the same Google project first. Revocation may also affect them. Manage previously shared conversations and local copies separately.
