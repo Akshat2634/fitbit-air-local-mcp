@@ -60,7 +60,13 @@ In **Workers & Pages → your Worker → Metrics**, compare [invocations, respon
 | Google subrequests | `oauth2.googleapis.com` exchanges the grant. `health.googleapis.com` reads data. Neither a token exchange nor a successful empty query proves that an assistant received readings. |
 | Worker error or timeout | Verify both secrets, then try a shorter date range. Check [Free plan limits](https://developers.cloudflare.com/workers/platform/limits/). |
 
-Keep Worker logs, previews and request body capture disabled. Cloudflare processes the requests and Google responses. Assistants may retain results. Review [Google’s data policy](https://developers.google.com/health/policies/health-api-developer-user-data-policy) and the receiving provider's settings.
+### Cloudflare monitoring
+
+In the production Worker, open **Observability** to inspect [invocation logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) and [traces](https://developers.cloudflare.com/workers/observability/traces/). Use **Issues** for grouped failures. An HTTP 200 can still carry an MCP tool error. Confirm the result in the client.
+
+[wrangler.toml](wrangler.toml) samples every request and stores telemetry in Cloudflare only. [Query string redaction](https://developers.cloudflare.com/workers/wrangler/configuration/#observability) is on. Paths can reveal health metric names, and request metadata can include IP addresses and headers. Treat telemetry as sensitive. Keep secrets out of URLs, avoid logging request and response bodies, and leave previews and external exports disabled. On [Cloudflare Free](https://developers.cloudflare.com/observability/pricing/), retention is seven days and ingestion can pause at the shared daily limit.
+
+Cloudflare processes the requests and Google responses. Assistants may retain results. Review [Google’s data policy](https://developers.google.com/health/policies/health-api-developer-user-data-policy) and the receiving provider's settings.
 
 ## Deploy a Worker
 
@@ -86,7 +92,7 @@ To stop all access, disable the Worker, remove the client connections and [revok
 
 The [Worker workflow](.github/workflows/worker.yml) tests pull requests to `main` using synthetic data. It runs the tests again and builds the Worker on the actual merge commit. Only a merged PR can trigger production deployment. Direct pushes, unmerged closures and superseded merges do not deploy. Keep direct pushes off main. A merge by another workflow using the default GitHub token may not trigger a new run.
 
-Before the first merge, configure [GitHub Actions secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions) for this private repository.
+Before the first merge, configure [GitHub Actions secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions) for this repository.
 
 - `CLOUDFLARE_ACCOUNT_ID` identifies the personal Cloudflare account.
 - `CLOUDFLARE_API_TOKEN` needs [Editor access to the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. Keep this token out of chat and local files. It can deploy code that uses the existing Google grant. Trust every repository writer and review changes to workflows and Worker code before merging.
