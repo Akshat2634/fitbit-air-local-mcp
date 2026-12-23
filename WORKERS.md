@@ -75,3 +75,14 @@ Keep Worker logs, previews and request body capture disabled. Cloudflare process
 To revoke one assistant, remove its digest, retain the other digests and replace the entire list using `wrangler secret put MCP_KEY_HASHES`. To rotate, include the new digest and update that assistant's credential separately. Verify the old key gets 401 and the retained keys still work. Avoid rolling back to a version containing a revoked key.
 
 To stop all access, disable the Worker, remove the client connections and [revoke the Google grant](https://myaccount.google.com/connections). Check which other clients use the same Google project first. Revocation may also affect them. Manage previously shared conversations and local copies separately.
+
+## Automatic deployment on merge
+
+The [Worker workflow](.github/workflows/worker.yml) tests pull requests to `main` using synthetic data. It runs the tests again and builds the Worker on the actual merge commit. Only a merged PR can trigger production deployment. Direct pushes, unmerged closures and superseded merges do not deploy. Keep direct pushes off main. A merge by another workflow using the default GitHub token may not trigger a new run.
+
+Before the first merge, configure [GitHub Actions secrets](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions) for this private repository.
+
+- `CLOUDFLARE_ACCOUNT_ID` identifies the personal Cloudflare account.
+- `CLOUDFLARE_API_TOKEN` needs [Editor access to the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. Keep this token out of chat and local files. It can deploy code that uses the existing Google grant. Trust every repository writer and review changes to workflows and Worker code before merging.
+
+The Google grant, assistant keys and key hashes stay out of GitHub. Do not enable a second deployment path in Workers Builds. Review the **Fitbit Air Worker** run in Actions and compare the short commit tag with the active version under Cloudflare Deployments. [Verify the connection](#verify-a-connection) privately. If a credential is missing or expired, correct it and rerun the failed job while that merge is still the head of main. A failed build leaves the current version in place.
