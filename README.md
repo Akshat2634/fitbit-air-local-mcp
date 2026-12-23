@@ -53,8 +53,19 @@ These reports cover [Google's 23 documented Fitbit Air data types](https://devel
 This check reads all categories, including rhythm. Coverage dates are sensitive. It can flag gaps in the returned data but cannot detect every omission upstream.
 
 - Each live tool accepts an optional inclusive `endDate` in `YYYY-MM-DD` format. For example, `{"days":14,"endDate":"2024-02-29"}` selects February 16–29. Move the last date back 14 days for the preceding window. With no date, the window ends today or yesterday according to `includeToday`. Future dates are rejected. With `includeToday: false`, the last allowed date is yesterday.
-- Swim lengths are observations. Only count lengths corroborated by a swimming workout. A session starting outside the window may require checking a neighboring date. Exercise and length timestamps include offsets. Zone durations may have been rounded to minutes.
 - Empty results for optional events are normal. A failed read is flagged separately. Missing daily oxygen estimates stay unknown when only samples exist. The bridge never guesses wear status, a diagnosis or a recovery score.
+
+### Interpret a quality warning
+
+The quality tool checks the same Google wearable records as the detailed tools. It reports coverage and warnings without individual readings. Use the corresponding detailed report to check a flagged record.
+
+| Report | How to use the result |
+| --- | --- |
+| Sleep | Treat fields named in `unconfirmedZeroFields` as unknown when calculating latency or time awake after sleep. Google [defaults latency to zero for automatic sessions](https://developers.google.com/health/data-types/sleep). The original values stay visible. |
+| Recovery · oxygen | On each sample summary, `dailyAverageStatus` distinguishes `available`, `missingRecord`, `missingAverage` and `unavailable` (read or validation failed). The comparison uses local dates. A [sample mean and a daily sleep summary](https://developers.google.com/health/data-types/vitals) can cover different intervals. |
+| Recovery · breathing | Use `daily-respiratory-rate` for trends. `observationNumber` distinguishes separate records within the same date and report. It has no meaning across requests and cannot identify a nap. |
+| Workouts · swimming | Count only lengths with `swimWorkoutMatch` set to `matched`. An `unmatched` length falls outside the swimming workouts returned in this window. Try including the previous date for a session crossing midnight. `unavailable` means the comparison could not be made. |
+| Workouts · heart rate | Use `elapsedSeconds` for session length. `zoneTimeStatus` flags whole-minute totals less than a minute over elapsed time as `possibleMinuteRounding` and other overruns as `exceedsElapsed`. The original zone durations stay intact. |
 
 ### Optional sleep detail
 

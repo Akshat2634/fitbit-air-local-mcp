@@ -133,3 +133,56 @@ test('repeat sensor points across pages are counted once while distinct values r
   assert.equal(o.records[0].percentage.count,2)
   assert.equal(o.records[0].percentage.mean,95)
 })
+
+const outputRows=(p,rows)=>report(p,rows).split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line))
+
+test('sleep flags each uncertain zero even for an edited session or an older snapshot',async()=>{
+  const p=make('sleep')
+  for(const manuallyEdited of [true,false,undefined]){
+    const point={sleep:{...sleep.sleep,metadata:{manuallyEdited},summary:{minutesToFallAsleep:'0',minutesAfterWakeUp:'2'}}}
+    const rows=await readHealth(p,'',async()=>Response.json({dataPoints:[point]}))
+    const [r]=outputRows(p,rows)
+    assert.equal(r.minutesAfterWakeUp,2)
+    assert.equal(r.minutesToFallAsleep,0)
+    assert.deepEqual(r.unconfirmedZeroFields,['minutesToFallAsleep'])
+    assert.match(report(make('data_quality'),rows),/transition times/)
+  }
+  const old={kind:'sleep',records:[{date:p.start,minutesAfterWakeUp:0}]}
+  assert.deepEqual(outputRows(p,[old])[0].unconfirmedZeroFields,['minutesAfterWakeUp'])
+})
+
+test('recovery separates missing daily oxygen, missing average and failed reads and preserves distinct observations',()=>{
+  const p=make('recovery'),date=p.start
+  const samples={kind:'oxygen-saturation',records:[{date,percentage:{mean:96,count:2}}]}
+  const breathing={kind:'respiratory-rate-sleep-summary',records:[{date,full:{breathsPerMinute:15}},{date,full:{breathsPerMinute:16}}]}
+  for(const [daily,status] of [[{records:[]},'missingRecord'],[{records:[{date,lowerBoundPercentage:90}]},'missingAverage'],
+    [{error:'HTTP 403'},'unavailable'],[{records:[{date,averagePercentage:95}]},'available']]){
+    const rows=[{kind:'daily-oxygen-saturation',...daily},samples,breathing]
+    const records=outputRows(p,rows)
+    assert.equal(records.find(x=>x.percentage).dailyAverageStatus,status)
+    assert.deepEqual(records.filter(x=>x.full).map(x=>x.observationNumber),[1,2])
+    assert.doesNotMatch(report(p,rows),/sampleTime/)
+    assert.equal(report(p,rows).includes('Samples without a daily SpO2 average'),status.startsWith('missing'))
+    const quality=report(make('data_quality'),rows)
+    assert.equal(quality.includes('Oxygen samples without'),status.startsWith('missing'))
+    assert.match(quality,/Multiple breathing observations.*2026-03-01/)
+    assert.doesNotMatch(quality,/breathsPerMinute|percentage|sampleTime/)
+  }
+})
+
+test('workouts flag each swim length and each zone overrun, leaving source durations intact',()=>{
+  const p=make('workouts'),start='2026-03-01T00:00:00+00:00',date=p.start
+  const race={date,start,end:'2026-03-01T00:01:59+00:00',exercise:'SWIMMING',zoneSeconds:{light:120}}
+  const lengths={kind:'swim-lengths-data',records:[{date,start,end:race.end},{date,start:race.end,end:'2026-03-01T00:02:00+00:00'}]}
+  const exercises={kind:'exercise',records:[race,{...race,exercise:'WALKING',zoneSeconds:{light:240}}]}
+  const [a,b,one,two]=outputRows(p,[exercises,lengths])
+  assert.equal(a.elapsedSeconds,119)
+  assert.equal(a.zoneSeconds.light,120)
+  assert.equal(a.zoneTimeStatus,'possibleMinuteRounding')
+  assert.equal(b.zoneTimeStatus,'exceedsElapsed')
+  assert.equal(one.swimWorkoutMatch,'matched')
+  assert.equal(two.swimWorkoutMatch,'unmatched')
+  assert.equal(outputRows(p,[{kind:'exercise',error:'HTTP 403'},lengths])[0].swimWorkoutMatch,'unavailable')
+  assert.doesNotMatch(report(make('data_quality'),[exercises,lengths]),/119|240|WALKING|00:00:00/)
+  assert.equal(race.elapsedSeconds,undefined)
+})
