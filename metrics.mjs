@@ -12,7 +12,7 @@ export const descriptions = {
   activity:'Steps, distance, active minutes and zone minutes, calories, sedentary time, floors and elevation.',
   workouts:'Workout sessions, duration, distance, pace, energy, heart rate, mobility and swimming. No routes or notes.',
   fitness:'Daily, measured and running VO2 max and cardio fitness level when available.',
-  sleep:'Sleep sessions by local wake date including naps, timing, stages, awakenings and sleep latency.',
+  sleep:'Sleep by wake date, naps, stages and awakenings. Request timelines and overnight heart rate only with explicit permission.',
   heart:'Daily heart rate range, average and resting BPM, zone boundaries, durations and calories by zone.',
   recovery:'HRV, SpO2, breathing by sleep stage and nightly skin temperature. Includes daily sensor summaries.',
   rhythm:'Recorded irregular rhythm notification counts only. Use only on explicit request. Missing records do not rule out a condition.'
@@ -71,8 +71,10 @@ function workout(v) {
 }
 function sleep(v) {
   const s=v.summary
+  const minutes=numbers(s,'minutesAsleep minutesAwake minutesInSleepPeriod minutesToFallAsleep minutesAfterWakeUp')
+  const {minutesAsleep:asleep,minutesInSleepPeriod:period}=minutes
   return {type:label(v.type),mainSleep:flag(v.metadata?.mainSleep),nap:flag(v.metadata?.nap),
-    ...numbers(s,'minutesAsleep minutesAwake minutesInSleepPeriod minutesToFallAsleep minutesAfterWakeUp'),
+    ...minutes,...(period>0 && asleep>=0 && asleep<=period && {sleepEfficiencyPercent:100*asleep/period}),
     stages:s?.stagesSummary?.map(x=>({type:label(x.type),...numbers(x,'minutes count')})),
     shortAwakenings:length(v.shortAwakenings),outOfBedSegments:length(v.outOfBedSegments)}
 }
@@ -107,8 +109,8 @@ export function project(kind,v) {
     case 'respiratory-rate-sleep-summary': {
       const result={}
       for (const stage of ['full','light','deep','rem']) {
-        const stats=v[stage+'SleepStats']
-        if (stats) result[stage]=numbers(stats,'breathsPerMinute standardDeviation signalToNoise')
+        const stats=numbers(v[stage+'SleepStats'],'breathsPerMinute standardDeviation signalToNoise')
+        if (Object.keys(stats).length) result[stage]=stats
       }
       return result
     }

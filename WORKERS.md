@@ -1,6 +1,8 @@
 # Fitbit Air on Cloudflare Workers Free
 
-Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all eight reports**, including heart and rhythm data, for 1–14 days at a time.
+Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all nine live tools**, including heart and rhythm data, for 1–14 days at a time across all available history.
+
+Keys also permit [optional sleep details](README.md#optional-sleep-detail) when explicitly requested in the tool arguments. Existing keys can use those options after deployment. There is no separate approval screen on the Worker.
 
 ## Connect
 
@@ -37,9 +39,13 @@ If a client asks for JSON, this illustrates the connection. The placeholder is n
 ## Verify a connection
 
 1. Confirm that the host is yours. From a terminal, run `curl -sS -o /dev/null -w '%{http_code}\\n' -X POST "$URL"` without a key. Expect **401**. Stop if an anonymous request can list tools or read reports.
-2. In one authorized client at a time, check for [eight live tools](README.md#choose-a-report). Discovery alone makes no Google request.
+2. In one authorized client at a time, check for [nine live tools](README.md#choose-a-report). Discovery alone makes no Google request.
 3. In a new private conversation, ask “Use only Fitbit Air's google_wearable_summary with days 1, metric both and includeToday false. Tell me whether yesterday has both values without showing the numbers.” Confirm the client actually invoked the tool. A missing day may simply lack wearable data.
 4. For a nightly check, request `google_wearable_sleep` with `days: 2` and `includeToday: true`. Compare the main sessions by wake date and keep naps separate. Check that the scheduled run itself finishes in the assistant.
+
+After deploying a version with sleep detail, refresh tool discovery. Verify the default report excludes `timeline` and `overnightHeartRate`. Only with permission, test a single wake date with the [opt-in arguments](README.md#optional-sleep-detail). Overnight processing can exceed the Free CPU limit for dense recordings. If it fails, try the timeline alone and review the invocation outcome.
+
+On request, use `google_wearable_data_quality` to distinguish unavailable sections from dates without returned records. A full check reads 28 types and may require extra pages. Start with a short window on Workers Free. Coverage itself is sensitive. Keep personal tests out of CI.
 
 ### Investigate missing results
 
@@ -59,7 +65,7 @@ Keep Worker logs, previews and request body capture disabled. Cloudflare process
 ## Deploy a Worker
 
 1. Confirm the Free plan in the personal Cloudflare account and run `wrangler whoami`. Choose an unused name and set the owner's IANA time zone in [wrangler.toml](wrangler.toml). The checked-in example uses `Asia/Kolkata`.
-2. Use a dedicated **Desktop** OAuth client for this server. In [Google Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en), the project creator must own the linked wearable account. Enable the Google Health API and configure the [four read-only scopes](README.md#install-the-local-bridge). This requires no Cloud Run deployment. Never copy a Mac or iPhone refresh token.
+2. Use a dedicated **Desktop** OAuth client for this server. In [Google Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en), the project creator must own the linked wearable account. Enable the Google Health API and configure the [four read-only scopes](README.md#google-health-permissions). This requires no Cloud Run deployment. Never copy a Mac or iPhone refresh token.
 3. On the Mac, save the desktop client in a private unsynced directory outside Git. Run `umask 077`, then `node bridge.mjs prepare-cloud /private/path/cloud-client.json /private/path/grant.json` from the repository. Use a new output filename and complete Google consent. This creates a local file.
 4. Prepare a private JSON file outside Git with the two string fields below. Generate one independent random 32-byte key per client and encode each as 64 lowercase hex characters. Store the keys in a password manager.
 5. Run `node --test` and `wrangler deploy --dry-run`. When ready to publish the authenticated endpoint, run `wrangler deploy --secrets-file /private/path/secrets.json`. Verify the two secret names with `wrangler secret list`, then remove temporary grant and secrets files. [Test the connection](#verify-a-connection) before relying on it.

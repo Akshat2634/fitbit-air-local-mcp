@@ -1,6 +1,6 @@
 # Optional Google Cloud Run setup
 
-For the tested Cloudflare deployment, use the [Worker guide](WORKERS.md). This alternative is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all eight reports for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
+For the tested Cloudflare deployment, use the [Worker guide](WORKERS.md). This alternative is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all nine live reports across available history for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
 
 | Client | How to use the hosted version |
 | --- | --- |
@@ -13,7 +13,7 @@ For the tested Cloudflare deployment, use the [Worker guide](WORKERS.md). This a
 
 [Request-based Cloud Run](https://cloud.google.com/run/pricing) includes monthly free allowances equivalent to 2 million requests, 180,000 vCPU-seconds and 360,000 GiB-seconds at baseline rates. [Secret Manager](https://cloud.google.com/secret-manager/pricing) includes six active secret versions and 10,000 monthly accesses. Light personal use may fit. A [billing account](https://cloud.google.com/free/docs/free-cloud-features) is required. Builds, artifact storage, internet egress, logs, retries and unauthorized traffic can cost money. Zero minimum instances, one maximum instance and budget alerts reduce exposure without guaranteeing a spending cap. [Azure Container Apps Consumption](https://azure.microsoft.com/en-us/pricing/details/container-apps/) has comparable allowances. Using one provider simplifies this setup.
 
-The hosted service has no database or report logging. Google Cloud processes the data and may retain request metadata. The receiving assistant may store the report. Restrict cloud administration, review the [Google Health policy](https://developers.google.com/health/policies/health-api-developer-user-data-policy) and your provider settings first. Use only your own accounts. For a Mac-only grant, stay with [local mode](README.md).
+The hosted service has no database or report logging. Google Cloud processes the data and may retain request metadata. The receiving assistant may store the report. Restrict cloud administration, review the [Google Health policy](https://developers.google.com/health/policies/health-api-developer-user-data-policy) and your provider settings first. Use only your own accounts. For a Mac-only grant, stay with [local mode](LOCAL.md).
 
 ## Prepare and deploy only after deciding to enable billing and hosting
 
@@ -33,7 +33,7 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregi
 gcloud iam service-accounts create "$SERVICE" --project="$PROJECT"
 ```
 
-2. Follow the Google Health OAuth setup in the [README](README.md) with a separate Desktop client for cloud use. The Mac runs an interactive sign-in once per grant. Renew any old two-scope cloud grant with the four read-only permissions before using detailed reports. The server refreshes that grant independently. The optional helper creates a new private file on the Mac and never accesses the existing Keychain entry. Save the newly downloaded client at the path below, outside Git. Use a private, encrypted volume.
+2. Follow the Google Health OAuth setup in the [README](README.md#google-health-permissions) with a separate Desktop client for cloud use. The Mac runs an interactive sign-in once per grant. Renew any old two-scope cloud grant with the four read-only permissions before using detailed reports. The server refreshes that grant independently. The optional helper creates a new private file on the Mac and never accesses the existing Keychain entry. Save the newly downloaded client at the path below, outside Git. Use a private, encrypted volume.
 
 ```sh
 DIR="$HOME/Library/Application Support/Fitbit Air Local MCP"
@@ -84,7 +84,7 @@ const tool = {
 }
 ```
 
-First check that discovery lists eight read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the seven-day example in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
+First check that discovery lists nine read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the connection check in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
 
 ## Renew or stop
 

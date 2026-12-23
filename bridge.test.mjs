@@ -134,7 +134,7 @@ test('stdio protocol discovery, legacy handshake, tool list, call and argument b
   const out = r.stdout.trim().split('\n').map(x=>JSON.parse(x)).sort((a,b)=>a.id-b.id)
   assert.equal(out[0].result.protocolVersion,'2025-06-18')
   assert.equal(out[1].result.supportedVersions[0],'2026-07-28')
-  assert.equal(out[2].result.tools.length,8)
+  assert.equal(out[2].result.tools.length,9)
   assert.equal(out[3].result.resultType,'complete')
   assert.match(out[3].result.content[0].text,/SYNTHETIC/)
   assert.doesNotMatch(out[3].result.content[0].text,/Sleep/)
