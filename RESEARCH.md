@@ -2,7 +2,7 @@
 
 **Feasibility review • 21 December 2026**
 
-This is the original feasibility review. For the combined implementation, see [Architecture](ARCHITECTURE.md) and the [client setup matrix](README.md#choose-a-setup). The hosted Worker and the iPhone app can operate independently of the Mac.
+This is the original feasibility review. For the combined implementation, see [Architecture](ARCHITECTURE.md) and the [Cloudflare connection guide](WORKERS.md#connect). The hosted Worker and the iPhone app can operate independently of the Mac.
 
 ## Wearable source selection
 

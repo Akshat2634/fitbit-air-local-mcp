@@ -22,7 +22,7 @@ Saved reports show projected records as JSON lines. Use the dashboard for charts
 
 ## Google setup for a fresh checkout
 
-Create an iOS OAuth client matching the bundle identifier in your own Google Cloud project. Use [Google Health setup](https://developers.google.com/health/setup) and the four [read-only scopes](../README.md#install-the-local-bridge). Google’s [Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en) is single-account and avoids the testing token timer. Initial sign-in and the first on-device sync worked with all four permissions in a personal project. Test subsequent refreshes and background delivery on your device. Keep separate test projects isolated. Leave the Mac OAuth client and credentials on the Mac.
+Create an iOS OAuth client matching the bundle identifier in your own Google Cloud project. Use [Google Health setup](https://developers.google.com/health/setup) and the four [read-only scopes](../README.md#google-health-permissions). Google’s [Personal Mode](https://support.google.com/cloud/answer/15544987?hl=en) is single-account and avoids the testing token timer. Initial sign-in and the first on-device sync worked with all four permissions in a personal project. Test subsequent refreshes and background delivery on your device. Keep separate test projects isolated. Leave the Mac OAuth client and credentials on the Mac.
 
 Create a local file named `iOS/Local.xcconfig` with the part of the public iOS client ID before `.apps.googleusercontent.com`:
 

@@ -1,11 +1,11 @@
 # How Fitbit Air data reaches an assistant
 
-The [setup matrix](README.md#choose-a-setup) lists the tested clients. The three readers below can run independently. Fitbit must first sync to Google Health. A fresh API request cannot force a Bluetooth sync.
+The [Cloudflare guide](WORKERS.md#connect) lists client setup instructions. The three readers below can run independently. Fitbit must first sync to Google Health. A fresh API request cannot force a Bluetooth sync.
 
 | Reader | How it reaches Google | State on disk |
 | --- | --- | --- |
 | [Cloudflare Worker](WORKERS.md) or [Cloud Run](CLOUD_RUN.md) | A separate Desktop OAuth client and refresh token for one owner | Provider secrets hold the Google grant. The service checks client key digests and keeps no report database. |
-| [Mac bridge](README.md#install-the-local-bridge) | An interactive OAuth flow or a paired grant in login Keychain | Paired mode supports an optional encrypted snapshot and a separately exported PDF. |
+| [Mac bridge](LOCAL.md#install-the-local-bridge) | An interactive OAuth flow or a paired grant in login Keychain | Paired mode supports an optional encrypted snapshot and a separately exported PDF. |
 | [iPhone app](iOS/README.md) | Its own iOS OAuth client with PKCE and direct HTTPS requests | A device-only Keychain entry protects the refresh token and encryption key. The encrypted snapshot is excluded from backups. |
 
 ## One hosted question
@@ -60,4 +60,4 @@ For last night's sleep, use `google_wearable_sleep` with `days: 1` and `includeT
 
 ## Verify a change
 
-Run `node --test` and `node bridge.mjs demo` from the root. The Node tests run synthetic stdio and loopback HTTP requests, verify source filters and permissions, and check duplicate dates, pagination and time zones. For shared JavaScript changes, also run the [iPhone checks](iOS/README.md#development-checks), [Mac build and PDF tests](README.md#mac-viewer-and-optional-pdf-export) and `wrangler deploy --dry-run`. A dry run only builds the Worker. The [live test](WORKERS.md#verify-a-connection) checks the deployed path.
+Run `node --test` and `node bridge.mjs demo` from the root. The Node tests run synthetic stdio and loopback HTTP requests, verify source filters and permissions, and check duplicate dates, pagination and time zones. For shared JavaScript changes, also run the [iPhone checks](iOS/README.md#development-checks), [Mac build and PDF tests](LOCAL.md#mac-viewer-and-optional-pdf-export) and `wrangler deploy --dry-run`. A dry run only builds the Worker. The [live test](WORKERS.md#verify-a-connection) checks the deployed path.
