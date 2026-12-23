@@ -9,4 +9,19 @@ preview_urls = false
 TZ = "Asia/Kolkata"
 
 [observability]
-enabled = false
+enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[observability.issues]
+enabled = true
