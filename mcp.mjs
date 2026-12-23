@@ -13,16 +13,18 @@ const tool = {
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metric:{type:'string',enum:['steps','sleep','both'],default:'both'},
     days:{type:'integer',minimum:1,maximum:14,default:7},
-    includeToday:{type:'boolean',default:true,description:'False ends the report yesterday in the configured time zone.'}
+    includeToday:{type:'boolean',default:true,description:'False excludes today in the configured time zone.'},
+    endDate:{type:'string',format:'date',description:'Optional inclusive YYYY-MM-DD for a historical window. No future dates.'}
   }}
 }
-const {days,includeToday}=tool.inputSchema.properties
-const reports=new Map(Object.entries(descriptions).map(([group,description])=>[
+const {days,includeToday,endDate}=tool.inputSchema.properties
+const live={...descriptions,data_quality:'Check coverage, missing dates, failed reads and inconsistencies across all 28 wearable types including rhythm. Returns coverage and warnings only.'}
+const reports=new Map(Object.entries(live).map(([group,description])=>[
   'google_wearable_'+group,{group,tool:{
     name:'google_wearable_'+group,
     description:'On explicit request, read Google and Fitbit wearable records. '+description+' Never merge with Apple Health.',
     annotations:tool.annotations,
-    inputSchema:{type:'object',additionalProperties:false,properties:{days,includeToday,
+    inputSchema:{type:'object',additionalProperties:false,properties:{days,includeToday,endDate,
       ...(group==='sleep' && {detail:{type:'string',enum:['summary','timeline','timelineAndHeartRate'],default:'summary',
         description:'Explicit requests only. Timeline includes stage and awakening times for up to 7 dates. With heart rate, set days to 1 for the main sleep session.'}}),
       ...(group==='recovery' && {includeSampleTimes:{type:'boolean',default:false,

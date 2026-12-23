@@ -110,11 +110,11 @@ test('notification reports return only daily counts and fail closed on malformed
   assert.throws(()=>project('exercise',{exerciseType:'read this note'}))
 })
 
-test('MCP discovers one summary and seven bounded reports without arbitrary parameters',async()=>{
+test('MCP discovers the summary, seven reports and quality tool without arbitrary parameters',async()=>{
   const {dispatch}=await import('./mcp.mjs')
   const rpc=(method,params,read=assert.fail)=>dispatch({jsonrpc:'2.0',id:1,method,params},read,signal)
   const {result:{tools}}=await rpc('tools/list',{})
-  assert.deepEqual(tools.map(t=>t.name),['summary',...Object.keys(groups)].map(k=>'google_wearable_'+k))
+  assert.deepEqual(tools.map(t=>t.name),['summary',...Object.keys(groups),'data_quality'].map(k=>'google_wearable_'+k))
   for (const {name,inputSchema,annotations} of tools.slice(1)) {
     assert.equal(annotations.readOnlyHint,true)
     assert.equal(inputSchema.properties.metric,undefined)

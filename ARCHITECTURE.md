@@ -19,7 +19,7 @@ sequenceDiagram
     C->>W: POST /mcp with client bearer key
     W->>W: Check key digest, method and arguments
     alt Tool discovery
-        W-->>C: Eight read-only tool definitions
+        W-->>C: Nine read-only tool definitions
     else Valid report request
         W->>O: Exchange the owner's refresh token
         O-->>W: Access token and granted scopes
@@ -30,9 +30,9 @@ sequenceDiagram
     end
 ```
 
-The bearer key authenticates a client to this bridge. Google credentials stay on the server. Every accepted client has the same access to the owner's eight reports, including rhythm notifications. Separate keys allow individual revocation. A shared workspace could expose the same data to other people.
+The bearer key authenticates a client to this bridge. Google credentials stay on the server. Every accepted client has the same access to the owner's nine live reports across available history, including rhythm notifications. Separate keys allow individual revocation. A shared workspace could expose the same data to other people.
 
-For last night's sleep, use `google_wearable_sleep` with `days: 1` and `includeToday: true` if the session ended today. Check the wake date, main sleep flag and naps. For a comparison, request two dates and confirm both have a matching night. The summary adds all sessions by wake date. Setting `includeToday: false` ends the window yesterday and can omit the night that just ended.
+For last night's sleep, use `google_wearable_sleep` with `days: 1` and `includeToday: true` if the session ended today. Check the wake date, main sleep flag and naps. For a comparison, request two dates and confirm both have a matching night. The summary adds all sessions by wake date. Without an explicit `endDate`, setting `includeToday: false` ends the window yesterday and can omit the night that just ended.
 
 ## Where the behavior lives
 
@@ -40,8 +40,8 @@ For last night's sleep, use `google_wearable_sleep` with `days: 1` and `includeT
 | --- | --- |
 | [worker.mjs](worker.mjs) and [cloud.mjs](cloud.mjs) | Adapt Workers to the Node HTTP handler, enforce HTTPS on Workers, check the path and authorization, reject browser Origin headers and set `Cache-Control: no-store`. Cloud Run terminates HTTPS outside the Node process. |
 | [bridge.mjs](bridge.mjs) and [session.mjs](session.mjs) | Serve local stdio, manage Google consent and Keychain access, and prepare a distinct grant file for hosting. |
-| [mcp.mjs](mcp.mjs) | Handle discovery, method dispatch and input validation. Only the paired Mac exposes `google_wearable_offline` as a ninth tool. |
-| [health.mjs](health.mjs) and [metrics.mjs](metrics.mjs) | Plan calendar windows, select Google endpoints, validate and project 28 data types, and produce seven groups plus a steps and sleep summary. |
+| [mcp.mjs](mcp.mjs) | Handle discovery, method dispatch and input validation. Only the paired Mac exposes `google_wearable_offline` as a tenth tool. |
+| [health.mjs](health.mjs) and [metrics.mjs](metrics.mjs) | Plan calendar windows, select Google endpoints, validate and project 28 data types, and produce seven groups, a steps and sleep summary, and a live data quality report. |
 | [offline.mjs](offline.mjs), [desk.mjs](desk.mjs) and [AirOffline.swift](AirOffline.swift) | Save and reopen the Mac snapshot, serve bounded saved reports and drive the viewer. [phone.py](phone.py) supports optional password-protected PDF export. |
 | [iOS/Download.swift](iOS/Download.swift) and [iOS/sync.js](iOS/sync.js) | Use URLSession for network access and JavaScriptCore to run the bundled request builder and parser. No remote scripts run on the phone. |
 | [iOS/Library.swift](iOS/Library.swift), [iOS/AirApp.swift](iOS/AirApp.swift) and [Wearable.swift](Wearable.swift) | Coordinate iPhone storage, foreground and background refresh, and Shortcuts. Both native apps share the offline question interpreter and calculations. |
@@ -49,8 +49,10 @@ For last night's sleep, use `google_wearable_sleep` with `days: 1` and `includeT
 ## Data boundaries
 
 - **Sources.** Each report query sends `users/me/dataSourceFamilies/google-wearables` on every page. This [Google filter](https://developers.google.com/health/filters) can include another Fitbit or Pixel Watch. The bridge never widens the query to all sources. It does not read HealthKit.
-- **Timing.** Live requests cover 1–14 calendar dates. Hosted requests use `TZ`, and device readers use their local calendar. Sessions and samples use recorded offsets. Google may revise earlier days as a device syncs.
+- **Timing.** Live requests cover 1–14 calendar dates per request, with an optional inclusive `endDate` across available history. Hosted requests use `TZ`, and device readers use their local calendar. Sessions and samples use recorded offsets. Google may revise earlier days as a device syncs.
 - **Optional detail.** [Live requests](README.md#optional-sleep-detail) can add respiratory timestamps or up to seven wake dates of sleep segments. The overnight option requires one wake date and both sleep and measurement permissions. Only one main session of at most 24 hours qualifies. The bridge requests reconciled heart samples from the recorded start up to the exclusive end, aggregates them in memory, and discards the individual samples. If the boundaries cannot be represented exactly in milliseconds, it skips heart analysis. Neither a client-supplied interval nor a whole-day fallback is allowed.
+- **Coverage.** The quality tool runs the same 28 reads in batches of three. It emits coverage, repeated-record counts and warnings without individual readings or sample timestamps. It does not fetch optional overnight heart traces. Swim reads set an explicit [page size](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/reconcile) because default pages can repeat earlier intervals. The bridge compares lengths and swimming sessions by absolute time.
+- **Retries.** The MCP transport retries a transient data-page failure once with a short delay. It skips retries on permission failures, invalid data and extended throttling. It never replays an OAuth exchange. A malformed page fails validation before contributing rows.
 - **Errors.** A missing value stays unknown. A real zero remains zero. Partial failures in detailed reports appear beside the affected data type. All failed reads produce a tool error. Check the MCP result even if HTTP succeeded.
 - **Offline.** Each device replaces its own snapshot after a successful sync of 14 completed days. Neither copy feeds the hosted bridge. The on-device model selects a measure, operation and window from a question. Swift computes the result over available values. A cloud assistant still needs connectivity to reply.
 - **Scheduling.** The Worker has no timer. A scheduled assistant task makes its own request. iOS chooses when to run background refresh, and Shortcuts can request a sync separately.

@@ -1,6 +1,6 @@
 # Optional Google Cloud Run setup
 
-For the tested Cloudflare deployment, use the [Worker guide](WORKERS.md). This alternative is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all eight reports for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
+For the tested Cloudflare deployment, use the [Worker guide](WORKERS.md). This alternative is a private, single-owner service. Preparing the code creates no Google resources. Deployment makes an HTTPS endpoint reachable from the internet. The service checks a high-entropy bearer key on every request before reading from Google. Any holder of a valid key can repeatedly request all nine live reports across available history for the owner, including sleep times, health measurements and irregular rhythm notification counts. Never share it with a team, add it to a public directory or put keys in URLs.
 
 | Client | How to use the hosted version |
 | --- | --- |
@@ -84,7 +84,7 @@ const tool = {
 }
 ```
 
-First check that discovery lists eight read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the seven-day example in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
+First check that discovery lists nine read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the seven-day example in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
 
 ## Renew or stop
 

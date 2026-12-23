@@ -1,6 +1,6 @@
 # Fitbit Air on Cloudflare Workers Free
 
-Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all eight reports**, including heart and rhythm data, for 1–14 days at a time.
+Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all nine live tools**, including heart and rhythm data, for 1–14 days at a time across all available history.
 
 Keys also permit [optional sleep details](README.md#optional-sleep-detail) when explicitly requested in the tool arguments. Existing keys can use those options after deployment. There is no separate approval screen on the Worker.
 
@@ -39,11 +39,13 @@ If a client asks for JSON, this illustrates the connection. The placeholder is n
 ## Verify a connection
 
 1. Confirm that the host is yours. From a terminal, run `curl -sS -o /dev/null -w '%{http_code}\\n' -X POST "$URL"` without a key. Expect **401**. Stop if an anonymous request can list tools or read reports.
-2. In one authorized client at a time, check for [eight live tools](README.md#choose-a-report). Discovery alone makes no Google request.
+2. In one authorized client at a time, check for [nine live tools](README.md#choose-a-report). Discovery alone makes no Google request.
 3. In a new private conversation, ask “Use only Fitbit Air's google_wearable_summary with days 1, metric both and includeToday false. Tell me whether yesterday has both values without showing the numbers.” Confirm the client actually invoked the tool. A missing day may simply lack wearable data.
 4. For a nightly check, request `google_wearable_sleep` with `days: 2` and `includeToday: true`. Compare the main sessions by wake date and keep naps separate. Check that the scheduled run itself finishes in the assistant.
 
 After deploying a version with sleep detail, refresh tool discovery. Verify the default report excludes `timeline` and `overnightHeartRate`. Only with permission, test a single wake date with the [opt-in arguments](README.md#optional-sleep-detail). Overnight processing can exceed the Free CPU limit for dense recordings. If it fails, try the timeline alone and review the invocation outcome.
+
+On request, use `google_wearable_data_quality` to distinguish unavailable sections from dates without returned records. A full check reads 28 types and may require extra pages. Start with a short window on Workers Free. Coverage itself is sensitive. Keep personal tests out of CI.
 
 ### Investigate missing results
 

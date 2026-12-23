@@ -18,14 +18,15 @@ function midnight(date) {
 
 export function plan(args = {}, now = new Date(), group, timeZone) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
-      Object.keys(args).some(k => !['days','metric','includeToday'].includes(k) &&
+      Object.keys(args).some(k => !['days','metric','includeToday','endDate'].includes(k) &&
         !(group==='sleep' && k==='detail') && !(group==='recovery' && k==='includeSampleTimes')))
     throw new BridgeError('Invalid arguments.')
-  if (group!==undefined && (typeof group!=='string' || !Object.hasOwn(groups,group) || Object.hasOwn(args,'metric')))
+  if (group!==undefined && (typeof group!=='string' || (!Object.hasOwn(groups,group) && group!=='data_quality') || Object.hasOwn(args,'metric')))
     throw new BridgeError('Invalid report arguments.')
   const {detail='summary',includeSampleTimes=false}=args
   const heart=detail==='timelineAndHeartRate'
-  const {days = 7, metric = 'both', includeToday = true} = args
+  const {days = 7, metric = 'both', endDate} = args
+  let {includeToday = true} = args
   if (!['summary','timeline','timelineAndHeartRate'].includes(detail) ||
       (heart && days!==1) || (detail==='timeline' && days>7) || typeof includeSampleTimes!=='boolean')
     throw new BridgeError('Use up to seven dates for timelines or one date for overnight heart rate.')
@@ -36,10 +37,18 @@ export function plan(args = {}, now = new Date(), group, timeZone) {
   // Workers run on UTC even when the owner lives in a different time zone.
   const today = timeZone ? new Intl.DateTimeFormat('sv-SE',{timeZone}).format(now)
     : iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
-  const end = shift(today, includeToday ? 1 : 0)
+  if (endDate!==undefined) {
+    if (typeof endDate!=='string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(endDate) ||
+        !Number.isFinite(Date.parse(endDate)) || shift(endDate,0)!==endDate ||
+        endDate>today || (endDate===today && !includeToday))
+      throw new BridgeError('Choose a valid inclusive endDate (YYYY-MM-DD) no later than the allowed last day.')
+    includeToday=endDate===today
+  }
+  const end = endDate ? shift(endDate,1) : shift(today, includeToday ? 1 : 0)
   const dates = Array.from({length:days}, (_,i) => shift(end, i-days))
   if (group) {
     const scopes=[]
+    if (group==='data_quality') scopes.push(...allScopes)
     if (['activity','workouts','fitness','heart'].includes(group)) scopes.push(allScopes[0])
     if (group==='sleep') scopes.push(allScopes[1])
     if (heart || ['heart','recovery','workouts'].includes(group)) scopes.push(measurementScope)
@@ -85,21 +94,28 @@ function localTime(time,offset,withOffset=false) {
   return local.slice(0,19)+(fraction?'.'+fraction:'')+(seconds<0?'-':'+')+zone
 }
 
+// A Google Timestamp can contain nanoseconds. Date.parse alone truncates them.
+function nanos(stamp) {
+  const fraction=stamp.match(/\.(\d+)/)?.[1]??''
+  valid(fraction.length<=9)
+  return BigInt(Date.parse(stamp.replace(/\.\d+/,'')))*1000000n+BigInt(fraction.padEnd(9,'0'))
+}
+
 function sleepTimeline(v) {
-  const from=Date.parse(v.interval.startTime), to=Date.parse(v.interval.endTime)
-  valid(from<to && to-from<=86400000)
+  const from=nanos(v.interval.startTime), to=nanos(v.interval.endTime)
+  valid(from<to && to-from<=86400000000000n)
   function segments(list,stage=false) {
     if (list==null) return []
     valid(Array.isArray(list))
     const rows=list.map(x=>{
       const start=localTime(x.startTime,x.startUtcOffset,true)
       const end=localTime(x.endTime,x.endUtcOffset,true)
-      valid(from<=Date.parse(start) && Date.parse(start)<Date.parse(end) && Date.parse(end)<=to)
+      valid(from<=nanos(start) && nanos(start)<nanos(end) && nanos(end)<=to)
       if (!stage) return {start,end}
       valid(['ASLEEP','AWAKE','RESTLESS','DEEP','LIGHT','REM','SLEEP_STAGE_TYPE_UNSPECIFIED'].includes(x.type))
       return {start,end,type:x.type}
-    }).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start))
-    if (stage) valid(rows.every((x,i)=>!i || Date.parse(rows[i-1].end)<=Date.parse(x.start)))
+    }).sort((a,b)=>Number(nanos(a.start)-nanos(b.start)))
+    if (stage) valid(rows.every((x,i)=>!i || nanos(rows[i-1].end)<=nanos(x.start)))
     return rows
   }
   return {stages:segments(v.stages,true),shortAwakenings:segments(v.shortAwakenings),
@@ -119,8 +135,30 @@ function pageSpec(p,kind,pageToken) {
     const filterKey=kind.startsWith('daily-')?'date':sampleTypes.has(kind)?'sample_time.civil_time':
       kind==='sleep'?'interval.civil_end_time':'interval.civil_start_time'
     const field=kind.replaceAll('-','_')+'.'+filterKey
-    if (sampleTypes.has(kind)) fields.pageSize=10000
+    // Google's default swim page can repeat the first intervals and omit later days.
+    if (sampleTypes.has(kind) || kind==='swim-lengths-data') fields.pageSize=10000
     return {url,rollup,query:{...fields,filter:field+' >= "'+p.start+'" AND '+field+' < "'+p.end+'"'}}
+  }
+}
+
+// Only read requests are retried. Never replay a token exchange or a consumed page.
+async function fetchPage(url,options,request,signal,kind) {
+  for (let attempt=0; ; attempt++) {
+    signal.throwIfAborted()
+    let wait=300
+    try {
+      const res=await request(url,{...options,signal:AbortSignal.any([signal,AbortSignal.timeout(20000)])})
+      if (res.ok) return await res.json()
+      const delay=res.headers?.get('retry-after')
+      if (delay) wait=Math.max(wait,Number(delay)*1000)
+      if (attempt || ![408,429,500,502,503,504].includes(res.status) || !(wait<=2000))
+        throw new BridgeError('Google Health '+kind+' request failed (HTTP '+Number(res.status)+'). Check the API, profile and read permissions.')
+      await res.body?.cancel()
+    } catch (error) {
+      signal.throwIfAborted()
+      if (attempt || !(error instanceof TypeError || error.name==='TimeoutError')) throw error
+    }
+    await new Promise(resolve=>setTimeout(resolve,wait))
   }
 }
 
@@ -133,21 +171,22 @@ async function* pages(p, token, kind, request, signal, window) {
     }} : pageSpec(p,kind,pageToken)
     const url=new URL(spec.url)
     const options = {headers:{Authorization:'Bearer '+token, Accept:'application/json'},
-      signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]), redirect:'error'}
+      redirect:'error'}
     if (spec.rollup) {
       options.method='POST'
       options.headers['Content-Type']='application/json'
       options.body=JSON.stringify(spec.body)
     } else url.search=new URLSearchParams(spec.query)
-    const res = await request(url, options)
-    if (!res.ok) throw new BridgeError('Google Health '+kind+' request failed (HTTP '+Number(res.status)+'). Check the API, profile and read permissions.')
-    const data = await res.json()
-    const items = data[spec.rollup ? 'rollupDataPoints' : 'dataPoints'] ?? []
+    const data=await fetchPage(url,options,request,signal,kind)
+    const field=spec.rollup?'rollupDataPoints':'dataPoints'
+    valid(data && typeof data==='object' && !Array.isArray(data) &&
+      Object.keys(data).every(k=>k===field || k==='nextPageToken'))
+    const items=Object.hasOwn(data,field)?data[field]:[]
     valid(Array.isArray(items))
+    if (Object.hasOwn(data,'nextPageToken')) valid(typeof data.nextPageToken==='string')
     yield* items
     pageToken = data.nextPageToken
     if (!pageToken) return
-    valid(typeof pageToken === 'string')
   }
   throw new BridgeError('Too many pages. Try fewer days.')
 }
@@ -215,6 +254,7 @@ async function detail(p,kind,token,request,signal,archive) {
 function detailParser(p,kind,archive) {
   const key=kind.replace(/-([a-z0-9])/g,(_,c)=>c.toUpperCase())
   const seen=new Set(), records=[], totals=new Map()
+  let duplicates=0
   const rollup=operation(kind)==='dailyRollUp'
   function add(point) {
     valid(point && typeof point==='object' && !Array.isArray(point))
@@ -224,15 +264,19 @@ function detailParser(p,kind,archive) {
     const v=point[key]
     const empty=rollup && !Object.hasOwn(point,key)
     valid(empty || (v && typeof v==='object' && !Array.isArray(v)))
-    let date, start, end
+    let date, start, end, sampleTime
     if (rollup) date=civilDate(point.civilStartTime?.date)
     else if (kind.startsWith('daily-')) date=civilDate(v.date)
-    else if (sampleTypes.has(kind)) date=localTime(v.sampleTime?.physicalTime,v.sampleTime?.utcOffset).slice(0,10)
+    else if (sampleTypes.has(kind)) {
+      sampleTime=localTime(v.sampleTime?.physicalTime,v.sampleTime?.utcOffset,true)
+      date=sampleTime.slice(0,10)
+    }
     else {
       const i=v.interval
-      const detailed=kind==='sleep' && Boolean(p.detail && p.detail!=='summary')
+      const detailed=kind==='exercise' || kind==='swim-lengths-data' || (kind==='sleep' && p.detail && p.detail!=='summary')
       start=localTime(i?.startTime,i?.startUtcOffset,detailed)
       end=localTime(i?.endTime,i?.endUtcOffset,detailed)
+      if (kind==='exercise' || kind==='swim-lengths-data') valid(nanos(start)<nanos(end))
       date=(kind==='sleep'?end:start).slice(0,10)
     }
     valid(p.dates.includes(date))
@@ -241,19 +285,19 @@ function detailParser(p,kind,archive) {
       seen.add(date)
       if (empty) return
     } else if (!sampleTypes.has(kind)) {
-      const id=kind==='sleep' ? sleepKey(point) : point.dataPointName||point.name||v.interval.startTime+'/'+v.interval.endTime
-      if (seen.has(id)) return
+      const times=v.interval.startTime+'/'+v.interval.endTime
+      const id=kind==='sleep' ? sleepKey(point) : kind==='swim-lengths-data' ? times : point.dataPointName||point.name||times
+      if (seen.has(id)) { duplicates++; return }
       seen.add(id)
     }
     const values=kind==='irregular-rhythm-notification'?{}:project(kind,v)
     if (kind==='sleep' && p.detail && p.detail!=='summary') values.timeline=sleepTimeline(v)
-    if (kind==='respiratory-rate-sleep-summary') {
+    if (sampleTypes.has(kind)) {
       if (!Object.keys(values).length) return
-      const time=localTime(v.sampleTime.physicalTime,v.sampleTime.utcOffset,true)
-      const signature=JSON.stringify([time,values])
-      if (seen.has(signature)) return
+      const signature=JSON.stringify([sampleTime,values])
+      if (seen.has(signature)) { duplicates++; return }
       seen.add(signature)
-      if (p.includeSampleTimes) values.sampleTime=time
+      if (kind==='respiratory-rate-sleep-summary' && p.includeSampleTimes) values.sampleTime=sampleTime
     }
     if (archive && sampleTypes.has(kind)) {
       archive.push({kind,time:v.sampleTime.physicalTime,offset:v.sampleTime.utcOffset,...values})
@@ -273,13 +317,15 @@ function detailParser(p,kind,archive) {
     for (const [date,stats] of totals) {
       if (Object.keys(stats).length) records.push({date,...stats})
     }
-    return {kind,records:records.sort((a,b)=>a.date.localeCompare(b.date))}
+    return {kind,records:records.sort((a,b)=>a.date.localeCompare(b.date)),...(duplicates && {duplicates})}
   }
   return {add,finish}
 }
 
+const reportKinds=group=>group==='data_quality'?Object.values(groups).flat():groups[group]
+
 export async function readDetails(p,token,request,signal,archive) {
-  const kinds=groups[p.group], results=[]
+  const kinds=reportKinds(p.group), results=[]
   for (let i=0;i<kinds.length;i+=3) {
     signal.throwIfAborted()
     const batch=await Promise.all(kinds.slice(i,i+3).map(async kind=>{
@@ -338,17 +384,28 @@ export function report(p,rows,demo = false) {
     'Missing = —' + (p.includeToday ? ' • Today may be incomplete' : '')]
   if (p.group) {
     lines.push(p.group+' • '+p.start+' through '+p.dates.at(-1)+'. Missing days and fields are unknown.')
+    if (p.group==='data_quality') return lines.concat(qualityLines(p,rows)).join('\n')
     if (p.group==='sleep') {
       lines.push('Sessions by local wake date. Google zeros for latency or time after waking do not prove an immediate transition. Sleep efficiency uses the recorded sleep period only.')
       if (p.detail && p.detail!=='summary') lines.push('Timestamps include UTC offsets. Brief awakenings can overlap stages. Empty lists mean no segments supplied. Specific device unknown.')
     }
     if (p.group==='recovery') lines.push('Multiple respiratory observations may occur on one date. Use daily-respiratory-rate for the daily value. Google supplies SpO2 confidence bounds and historical standard deviation.')
+    if (p.group==='workouts') {
+      lines.push('Zone durations may be rounded to whole minutes. Use session times for elapsed duration.')
+      const unmatched=unmatchedSwims(rows)
+      if (!unmatched) lines.push('Swim comparison unavailable. Check workout coverage and timestamps before counting lengths.')
+      else if (unmatched.length) lines.push(unmatched.length+' unmatched swim lengths. Exclude them from swim totals unless confirmed by a swimming workout.')
+    }
     if (p.group==='fitness') lines.push('VO2 max in mL/kg/min.')
     if (p.group==='rhythm') lines.push('Notification records only. Absence of records cannot rule out a condition.')
     if (p.detail==='timelineAndHeartRate') lines.push('Heart rate covers the main session including awake periods. UTC five-minute bins start at bedtime. Gaps are omitted. Stage statistics use primary stages only.')
     for (const {kind,records,error,heartRateStatus} of rows) {
       lines.push(kind+(error?' • unavailable ('+error+')':!records.length?' • no wearable records':''))
       if (heartRateStatus) lines.push(heartRateStatus)
+      if (kind==='oxygen-saturation') {
+        const missing=oxygenGaps(rows)
+        if (missing.length) lines.push('Samples without daily SpO2 on '+missing.join(', ')+'. Do not substitute a sample mean for a daily value.')
+      }
       if (!error) for (const row of records) lines.push(JSON.stringify(row,(_,v)=>typeof v==='number'?Number(v.toFixed(4)):v))
       if (!error && ['sleep','daily-oxygen-saturation'].includes(kind)) {
         const missing=p.dates.filter(d=>!records.some(r=>r.date===d))
@@ -363,8 +420,53 @@ export function report(p,rows,demo = false) {
   return lines.join('\n')
 }
 
+function unmatchedSwims(rows) {
+  const exercises=rows.find(r=>r.kind==='exercise')?.records
+  const lengths=rows.find(r=>r.kind==='swim-lengths-data')?.records??[]
+  if (!lengths.length) return []
+  if (!exercises) return
+  const swims=exercises.filter(x=>['SWIMMING','SWIMMING_POOL','SWIMMING_OPEN_WATER'].includes(x.exercise))
+  const timed=x=>[x.start,x.end].every(t=>/[+-]\d\d:\d\d$/.test(t))
+  if (!lengths.every(timed) || !swims.every(timed)) return
+  return lengths.filter(x=>!swims.some(s=>nanos(s.start)<=nanos(x.start) && nanos(x.end)<=nanos(s.end)))
+}
+
+function oxygenGaps(rows) {
+  const daily=rows.find(r=>r.kind==='daily-oxygen-saturation')?.records
+  const samples=rows.find(r=>r.kind==='oxygen-saturation')?.records
+  if (!daily || !samples) return []
+  return samples.filter(x=>!daily.some(d=>d.date===x.date && d.averagePercentage!=null)).map(x=>x.date)
+}
+
+function qualityLines(p,rows) {
+  const lines=['Coverage only. No measurements. Events need not occur daily. An empty response does not establish device wear or rule out a condition.']
+  for (const {kind,records,error,duplicates} of rows) {
+    if (error) { lines.push(kind+' • unavailable ('+error+')'); continue }
+    const missing=p.dates.filter(d=>!records.some(x=>x.date===d))
+    lines.push(kind+' • '+(records.length ? (p.dates.length-missing.length)+'/'+p.dates.length+' dates with records' : 'no records')+
+      (records.length && missing.length ? ' • no record on '+missing.join(', ') : '')+
+      (duplicates?' • repeated records suppressed: '+duplicates:''))
+  }
+  const sessions=rows.find(r=>r.kind==='sleep')?.records??[]
+  if (sessions.some(x=>x.minutesToFallAsleep===0 || x.minutesAfterWakeUp===0))
+    lines.push('Sleep transition times are uncertain. Do not assume immediate sleep onset or waking.')
+  if (sessions.some(x=>x.minutesAsleep==null)) lines.push('Some sleep sessions lack minutes asleep.')
+  const missing=oxygenGaps(rows)
+  if (missing.length) lines.push('Oxygen samples without a daily average on '+missing.join(', ')+'. Cause unknown.')
+  const respiratory=rows.find(r=>r.kind==='respiratory-rate-sleep-summary')?.records??[]
+  if (new Set(respiratory.map(x=>x.date)).size<respiratory.length)
+    lines.push('Multiple breathing observations on a date can be distinct. Use the daily respiratory rate for comparisons.')
+  const unmatched=unmatchedSwims(rows)
+  if (!unmatched) lines.push('Swim comparison unavailable.')
+  else if (unmatched.length) lines.push('Some unmatched swim lengths need confirmation before use in workout totals.')
+  const workouts=rows.find(r=>r.kind==='exercise')?.records??[]
+  if (workouts.some(x=>x.zoneSeconds && Object.values(x.zoneSeconds).reduce((n,v)=>n+(v??0),0)>(Date.parse(x.end)-Date.parse(x.start))/1000))
+    lines.push('Workout zone totals exceed elapsed time in some sessions. Rounding is possible. Use elapsed times.')
+  return lines
+}
+
 export function demoReport(p) {
-  if (p.group) return report(p,groups[p.group].map(kind=>({kind,records:[]})),true)
+  if (p.group) return report(p,reportKinds(p.group).map(kind=>({kind,records:[]})),true)
   return report(p,p.dates.map((date,i)=>({date,
     ...(p.steps && {steps:i===2 ? null : 4800+(i*1731)%6500}),
     ...(p.sleep && {sleepMinutes:370+(i*47)%125})})),true)

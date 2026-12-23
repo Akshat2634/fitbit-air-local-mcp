@@ -33,7 +33,7 @@ These are documentation comparisons. I did not run or audit the community server
 
 | Question | API operation | What the assistant receives |
 | --- | --- | --- |
-| How far back can it look? | A user-selected window of 1–14 dates. This is a product limit. | Explicit dates, with a warning if today is included |
+| How far back can it look? | Any available history via an inclusive `endDate`, 1–14 dates per call. | Explicit dates, with a warning if today is included |
 | How many steps? | [steps dailyRollUp](https://developers.google.com/health/aggregate-data) using civil midnight boundaries, exclusive end, one-day windows. POST performs a read. | A count or missing marker per day |
 | How much sleep? | [sleep reconcile](https://developers.google.com/health/data-types/sleep) by civil end time. Google rejects this source selector on sleep list. | Minutes asleep by wake date, with naps. The separate sleep tool adds local times, stage totals and counts |
 

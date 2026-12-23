@@ -91,7 +91,8 @@ export function session(path,recipient,{ask=confirm,auth=login,read=readHealth,c
   let cached, timer
   function forget() { clearTimeout(timer); cached = undefined }
   return async (p,signal) => {
-    const metrics = p.group ? 'the '+p.group+' report' : [p.steps && 'steps (activity permission)',p.sleep && 'sleep'].filter(Boolean).join(' and ')
+    const metrics = p.group==='data_quality' ? 'all wearable categories, including rhythm, to check data coverage' :
+      p.group ? 'the '+p.group+' report' : [p.steps && 'steps (activity permission)',p.sleep && 'sleep'].filter(Boolean).join(' and ')
     const notice = 'Read '+metrics+' from Google Health for '+p.start+' through '+p.dates.at(-1)+'?\n\n'+
       (p.detail==='timelineAndHeartRate'?'Includes sleep segments and overnight heart rate. ':p.detail==='timeline'?'Includes sleep segments. ':'')+
       (p.includeSampleTimes?'Includes respiratory timestamps. ':'')+
@@ -165,7 +166,7 @@ export async function connect(path,p,signal,{ask=confirm,auth=authorize,store=ke
   const notice = 'Allow ongoing read access from ChatGPT Codex and Claude Cowork?\n\n'+
     'Read wearable activity, workouts, sleep stages and times, heart rate, HRV, blood oxygen, breathing, skin temperature and irregular rhythm notifications. '+
     'Google grants the broader health measurements category. The bridge excludes unrelated records and GPS routes. '+
-    'Each configured client can send up to 14 days per request to its provider without another Mac prompt. '+
+    'Each configured client can request any available date range, up to 14 days per call, without another Mac prompt. '+
     'Repeated calls are possible. Only enable this on a trusted Mac.\n\n'+
     'A refresh token stays in macOS Keychain. Run disconnect to remove it. '+
     'Fitbit Air Local MCP follows Google Health Limited Use restrictions. See the privacy notice in README.'
