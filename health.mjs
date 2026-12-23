@@ -384,15 +384,16 @@ export function report(p,rows,demo = false) {
     'Missing = —' + (p.includeToday ? ' • Today may be incomplete' : '')]
   if (p.group) {
     lines.push(p.group+' • '+p.start+' through '+p.dates.at(-1)+'. Missing days and fields are unknown.')
+    rows=withContext(rows)
     if (p.group==='data_quality') return lines.concat(qualityLines(p,rows)).join('\n')
     if (p.group==='sleep') {
-      lines.push('Sessions by local wake date. Google zeros for latency or time after waking do not prove an immediate transition. Sleep efficiency uses the recorded sleep period only.')
+      lines.push('Sessions by local wake date. Treat unconfirmedZeroFields as unknown. Google zeros for latency or time after waking do not prove an immediate transition. Sleep efficiency uses the recorded sleep period only.')
       if (p.detail && p.detail!=='summary') lines.push('Timestamps include UTC offsets. Brief awakenings can overlap stages. Empty lists mean no segments supplied. Specific device unknown.')
     }
-    if (p.group==='recovery') lines.push('Multiple respiratory observations may occur on one date. Use daily-respiratory-rate for the daily value. Google supplies SpO2 confidence bounds and historical standard deviation.')
+    if (p.group==='recovery') lines.push('Each observationNumber identifies a separate breathing record within that date and report. Use daily-respiratory-rate for trends. Do not average observations or infer naps. Google supplies SpO2 confidence bounds and historical standard deviation.')
     if (p.group==='workouts') {
-      lines.push('Zone durations may be rounded to whole minutes. Use session times for elapsed duration.')
-      const unmatched=unmatchedSwims(rows)
+      lines.push('Use elapsedSeconds for duration. Do not add or rescale rounded zone times. Count only lengths marked matched within this window.')
+      const unmatched=unmatchedLengths(rows)
       if (!unmatched) lines.push('Swim comparison unavailable. Check workout coverage and timestamps before counting lengths.')
       else if (unmatched.length) lines.push(unmatched.length+' unmatched swim lengths. Exclude them from swim totals unless confirmed by a swimming workout.')
     }
@@ -404,7 +405,7 @@ export function report(p,rows,demo = false) {
       if (heartRateStatus) lines.push(heartRateStatus)
       if (kind==='oxygen-saturation') {
         const missing=oxygenGaps(rows)
-        if (missing.length) lines.push('Samples without daily SpO2 on '+missing.join(', ')+'. Do not substitute a sample mean for a daily value.')
+        if (missing.length) lines.push('Samples without a daily SpO2 average on '+missing.join(', ')+'. Samples use local calendar dates and may span different sleep sessions. Do not substitute a sample mean for a daily value.')
       }
       if (!error) for (const row of records) lines.push(JSON.stringify(row,(_,v)=>typeof v==='number'?Number(v.toFixed(4)):v))
       if (!error && ['sleep','daily-oxygen-saturation'].includes(kind)) {
@@ -420,26 +421,66 @@ export function report(p,rows,demo = false) {
   return lines.join('\n')
 }
 
-function unmatchedSwims(rows) {
-  const exercises=rows.find(r=>r.kind==='exercise')?.records
-  const lengths=rows.find(r=>r.kind==='swim-lengths-data')?.records??[]
-  if (!lengths.length) return []
-  if (!exercises) return
-  const swims=exercises.filter(x=>['SWIMMING','SWIMMING_POOL','SWIMMING_OPEN_WATER'].includes(x.exercise))
-  const timed=x=>[x.start,x.end].every(t=>/[+-]\d\d:\d\d$/.test(t))
-  if (!lengths.every(timed) || !swims.every(timed)) return
-  return lengths.filter(x=>!swims.some(s=>nanos(s.start)<=nanos(x.start) && nanos(x.end)<=nanos(s.end)))
+const timed=x=>[x.start,x.end].every(t=>/[+-]\d\d:\d\d$/.test(t))
+
+function workoutTiming(x) {
+  // Older offline copies can lack offsets. Wall time alone is ambiguous across DST.
+  if (!timed(x)) return x
+  const elapsedSeconds=Number(nanos(x.end)-nanos(x.start))/1e9
+  const times=Object.values(x.zoneSeconds??{}).filter(n=>n!=null)
+  const excess=times.reduce((a,b)=>a+b,0)-elapsedSeconds
+  const zoneTimeStatus=Number(excess.toFixed(4))>0 ?
+    (excess<60 && times.every(n=>n%60===0) ? 'possibleMinuteRounding':'exceedsElapsed') : undefined
+  return {...x,elapsedSeconds,zoneTimeStatus}
+}
+
+// Match only within the requested window, including when slicing an offline copy.
+function withContext(rows) {
+  const daily=rows.find(r=>r.kind==='daily-oxygen-saturation')?.records
+  const swims=rows.find(r=>r.kind==='exercise')?.records?.filter(x=>
+    ['SWIMMING','SWIMMING_POOL','SWIMMING_OPEN_WATER'].includes(x.exercise))
+  const observations=new Map()
+  return rows.map(section=>{
+    const {kind,records}=section
+    if (!records) return section
+    if (kind==='sleep') return {...section,records:records.map(x=>{
+      // A session edit cannot confirm which in-bed boundaries the user entered.
+      const zeros=['minutesToFallAsleep','minutesAfterWakeUp'].filter(k=>x[k]===0)
+      return zeros.length?{...x,unconfirmedZeroFields:zeros}:x
+    })}
+    if (kind==='exercise') return {...section,records:records.map(workoutTiming)}
+    if (kind==='swim-lengths-data') return {...section,records:records.map(x=>{
+      const match=timed(x) && swims?.some(s=>timed(s) && nanos(s.start)<=nanos(x.start) && nanos(x.end)<=nanos(s.end))
+      const known=timed(x) && swims?.every(timed)
+      return {...x,swimWorkoutMatch:match?'matched':known?'unmatched':'unavailable'}
+    })}
+    if (kind==='oxygen-saturation') return {...section,records:records.map(x=>{
+      const day=daily?.find(d=>d.date===x.date)
+      return {...x,dailyAverageStatus:!daily?'unavailable':!day?'missingRecord':
+        day.averagePercentage==null?'missingAverage':'available'}
+    })}
+    if (kind==='respiratory-rate-sleep-summary') return {...section,records:records.map(x=>{
+      const observationNumber=(observations.get(x.date)??0)+1
+      observations.set(x.date,observationNumber)
+      return {...x,observationNumber}
+    })}
+    return section
+  })
+}
+
+function unmatchedLengths(rows) {
+  const lengths=rows.find(r=>r.kind==='swim-lengths-data')?.records
+  if (!lengths || lengths.some(x=>x.swimWorkoutMatch==='unavailable')) return
+  return lengths.filter(x=>x.swimWorkoutMatch==='unmatched')
 }
 
 function oxygenGaps(rows) {
-  const daily=rows.find(r=>r.kind==='daily-oxygen-saturation')?.records
-  const samples=rows.find(r=>r.kind==='oxygen-saturation')?.records
-  if (!daily || !samples) return []
-  return samples.filter(x=>!daily.some(d=>d.date===x.date && d.averagePercentage!=null)).map(x=>x.date)
+  const samples=rows.find(r=>r.kind==='oxygen-saturation')?.records??[]
+  return samples.filter(x=>x.dailyAverageStatus.startsWith('missing')).map(x=>x.date)
 }
 
 function qualityLines(p,rows) {
-  const lines=['Coverage only. No measurements. Events need not occur daily. An empty response does not establish device wear or rule out a condition.']
+  const lines=['Coverage only. No measurements. Missing records reflect the filtered Google response. Unavailable means the bridge could not read or validate a section. Events need not occur daily. An empty response does not establish device wear or rule out a condition.']
   for (const {kind,records,error,duplicates} of rows) {
     if (error) { lines.push(kind+' • unavailable ('+error+')'); continue }
     const missing=p.dates.filter(d=>!records.some(x=>x.date===d))
@@ -448,20 +489,22 @@ function qualityLines(p,rows) {
       (duplicates?' • repeated records suppressed: '+duplicates:''))
   }
   const sessions=rows.find(r=>r.kind==='sleep')?.records??[]
-  if (sessions.some(x=>x.minutesToFallAsleep===0 || x.minutesAfterWakeUp===0))
+  if (sessions.some(x=>x.unconfirmedZeroFields?.length))
     lines.push('Sleep transition times are uncertain. Do not assume immediate sleep onset or waking.')
   if (sessions.some(x=>x.minutesAsleep==null)) lines.push('Some sleep sessions lack minutes asleep.')
   const missing=oxygenGaps(rows)
-  if (missing.length) lines.push('Oxygen samples without a daily average on '+missing.join(', ')+'. Cause unknown.')
+  if (missing.length) lines.push('Oxygen samples without a daily average on '+missing.join(', ')+'. Compare by local date only. Cause unknown.')
   const respiratory=rows.find(r=>r.kind==='respiratory-rate-sleep-summary')?.records??[]
-  if (new Set(respiratory.map(x=>x.date)).size<respiratory.length)
-    lines.push('Multiple breathing observations on a date can be distinct. Use the daily respiratory rate for comparisons.')
-  const unmatched=unmatchedSwims(rows)
+  const multiple=respiratory.filter(x=>x.observationNumber===2).map(x=>x.date)
+  if (multiple.length) lines.push('Multiple breathing observations on '+multiple.join(', ')+'. Use the daily respiratory rate for comparisons.')
+  const unmatched=unmatchedLengths(rows)
   if (!unmatched) lines.push('Swim comparison unavailable.')
   else if (unmatched.length) lines.push('Some unmatched swim lengths need confirmation before use in workout totals.')
   const workouts=rows.find(r=>r.kind==='exercise')?.records??[]
-  if (workouts.some(x=>x.zoneSeconds && Object.values(x.zoneSeconds).reduce((n,v)=>n+(v??0),0)>(Date.parse(x.end)-Date.parse(x.start))/1000))
-    lines.push('Workout zone totals exceed elapsed time in some sessions. Rounding is possible. Use elapsed times.')
+  if (workouts.some(x=>x.zoneTimeStatus==='possibleMinuteRounding'))
+    lines.push('Workout zone totals exceed elapsed time by under a minute with whole-minute zones. Rounding is possible. Use elapsed times.')
+  if (workouts.some(x=>x.zoneTimeStatus==='exceedsElapsed'))
+    lines.push('Workout zone totals exceed elapsed time. Treat the zone breakdown as inconsistent.')
   return lines
 }
 
