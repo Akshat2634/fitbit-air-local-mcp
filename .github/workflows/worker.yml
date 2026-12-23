@@ -1,0 +1,69 @@
+name: Fitbit Air Worker
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+  WRANGLER_VERSION: "4.176.2"
+
+jobs:
+  test:
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - run: node --test
+      - run: node bridge.mjs demo
+      - run: npx --yes "wrangler@$WRANGLER_VERSION" deploy --dry-run --keep-vars
+
+  deploy:
+    needs: test
+    if: github.event.action == 'closed' && github.event.pull_request.merged == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: fitbit-air-production
+      queue: max
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install Wrangler without deployment credentials
+        run: npm install --prefix "$RUNNER_TEMP/cli" --no-save --ignore-scripts "wrangler@$WRANGLER_VERSION"
+      - name: Skip superseded merges and stale reruns
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          test "$GITHUB_SHA" = "$MERGE_SHA"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'A newer commit is already on main. Skipping this deployment.'
+          fi
+      - name: Deploy tested merge to fitbit-air-mcp
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare deployment token}"
+          "$RUNNER_TEMP/cli/node_modules/.bin/wrangler" deploy --name fitbit-air-mcp --keep-vars --tag "${GITHUB_SHA:0:12}" --message "GitHub merge $GITHUB_SHA"
