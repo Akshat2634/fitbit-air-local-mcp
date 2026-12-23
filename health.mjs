@@ -18,11 +18,17 @@ function midnight(date) {
 
 export function plan(args = {}, now = new Date(), group, timeZone) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
-      Object.keys(args).some(k => !['days','metric','includeToday'].includes(k)))
+      Object.keys(args).some(k => !['days','metric','includeToday'].includes(k) &&
+        !(group==='sleep' && k==='detail') && !(group==='recovery' && k==='includeSampleTimes')))
     throw new BridgeError('Invalid arguments.')
   if (group!==undefined && (typeof group!=='string' || !Object.hasOwn(groups,group) || Object.hasOwn(args,'metric')))
     throw new BridgeError('Invalid report arguments.')
+  const {detail='summary',includeSampleTimes=false}=args
+  const heart=detail==='timelineAndHeartRate'
   const {days = 7, metric = 'both', includeToday = true} = args
+  if (!['summary','timeline','timelineAndHeartRate'].includes(detail) ||
+      (heart && days!==1) || (detail==='timeline' && days>7) || typeof includeSampleTimes!=='boolean')
+    throw new BridgeError('Use up to seven dates for timelines or one date for overnight heart rate.')
   if (!Number.isInteger(days) || days < 1 || days > 14 ||
       !['steps','sleep','both'].includes(metric) || typeof includeToday !== 'boolean')
     throw new BridgeError('Choose steps, sleep or both, and 1 to 14 days.')
@@ -36,9 +42,10 @@ export function plan(args = {}, now = new Date(), group, timeZone) {
     const scopes=[]
     if (['activity','workouts','fitness','heart'].includes(group)) scopes.push(allScopes[0])
     if (group==='sleep') scopes.push(allScopes[1])
-    if (['heart','recovery','workouts'].includes(group)) scopes.push(measurementScope)
+    if (heart || ['heart','recovery','workouts'].includes(group)) scopes.push(measurementScope)
     if (group==='rhythm') scopes.push(rhythmScope)
-    return {dates,start:dates[0],end,group,scopes,includeToday}
+    return {dates,start:dates[0],end,group,scopes,includeToday,
+      ...(group==='sleep' && {detail}),...(includeSampleTimes && {includeSampleTimes})}
   }
   const steps = metric !== 'sleep', sleep = metric !== 'steps'
   const scopes = []
@@ -60,8 +67,9 @@ function civilDate({year,month,day} = {}) {
   return iso(date)
 }
 
-function localTime(time,offset) {
-  const stamp = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(time)
+function localTime(time,offset,withOffset=false) {
+  valid(typeof time==='string')
+  const stamp = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d+))?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(time)
   valid(stamp)
   civilDate({year:+stamp[1],month:+stamp[2],day:+stamp[3]})
   const end = Date.parse(time)
@@ -69,7 +77,33 @@ function localTime(time,offset) {
   valid(Number.isFinite(end) && typeof offset === 'string' && /^-?\d+(\.0+)?s$/.test(offset))
   const seconds = Number(offset.slice(0,-1))
   valid(Math.abs(seconds) <= 18*3600)
-  return new Date(end + seconds*1000).toISOString().slice(0,19)
+  const local=new Date(end + seconds*1000).toISOString()
+  if (!withOffset) return local.slice(0,19)
+  valid(seconds%60===0)
+  const zone=new Date(Math.abs(seconds)*1000).toISOString().slice(11,16)
+  const fraction=stamp[4]?.replace(/0+$/,'')
+  return local.slice(0,19)+(fraction?'.'+fraction:'')+(seconds<0?'-':'+')+zone
+}
+
+function sleepTimeline(v) {
+  const from=Date.parse(v.interval.startTime), to=Date.parse(v.interval.endTime)
+  valid(from<to && to-from<=86400000)
+  function segments(list,stage=false) {
+    if (list==null) return []
+    valid(Array.isArray(list))
+    const rows=list.map(x=>{
+      const start=localTime(x.startTime,x.startUtcOffset,true)
+      const end=localTime(x.endTime,x.endUtcOffset,true)
+      valid(from<=Date.parse(start) && Date.parse(start)<Date.parse(end) && Date.parse(end)<=to)
+      if (!stage) return {start,end}
+      valid(['ASLEEP','AWAKE','RESTLESS','DEEP','LIGHT','REM','SLEEP_STAGE_TYPE_UNSPECIFIED'].includes(x.type))
+      return {start,end,type:x.type}
+    }).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start))
+    if (stage) valid(rows.every((x,i)=>!i || Date.parse(rows[i-1].end)<=Date.parse(x.start)))
+    return rows
+  }
+  return {stages:segments(v.stages,true),shortAwakenings:segments(v.shortAwakenings),
+    outOfBed:segments(v.outOfBedSegments)}
 }
 
 // Also used by the iOS transport via Apple's JavaScriptCore.
@@ -90,10 +124,13 @@ function pageSpec(p,kind,pageToken) {
   }
 }
 
-async function* pages(p, token, kind, request, signal) {
+async function* pages(p, token, kind, request, signal, window) {
   let pageToken
   for (let page = 0; page < 20; page++) {
-    const spec=pageSpec(p,kind,pageToken)
+    const spec=window ? {url:base+'heart-rate/dataPoints:reconcile',query:{
+      dataSourceFamily:family,pageSize:5000,...(pageToken && {pageToken}),
+      filter:'heart_rate.sample_time.physical_time >= "'+isoTime(window.start)+'" AND heart_rate.sample_time.physical_time < "'+isoTime(window.end)+'"'
+    }} : pageSpec(p,kind,pageToken)
     const url=new URL(spec.url)
     const options = {headers:{Authorization:'Bearer '+token, Accept:'application/json'},
       signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]), redirect:'error'}
@@ -115,10 +152,64 @@ async function* pages(p, token, kind, request, signal) {
   throw new BridgeError('Too many pages. Try fewer days.')
 }
 
+const isoTime=time=>new Date(time).toISOString()
+
+// Keep the HR query and stage attribution exact at JavaScript Date precision.
+function heartTime(stamp) {
+  valid(typeof stamp==='string' && !/\.\d{3}\d*[1-9]/.test(stamp))
+  const time=Date.parse(stamp)
+  valid(Number.isFinite(time))
+  return time
+}
+
+// Only request the recorded main session. Never query a whole day as a fallback.
+async function overnight(p,result,token,request,signal) {
+  const main=result.records.filter(row=>row.mainSleep && !row.nap)
+  if (main.length!==1) {
+    result.heartRateStatus='No unique main sleep session. Heart rate was not requested.'
+    return
+  }
+  const row=main[0], start=heartTime(row.start), end=heartTime(row.end)
+  const stages=row.timeline.stages.map(x=>({start:heartTime(x.start),end:heartTime(x.end),type:x.type}))
+  const samples=new Map()
+  for await (const point of pages(p,token,'heart-rate',request,signal,row)) {
+    const {sampleTime,beatsPerMinute}=point.heartRate
+    const stamp=sampleTime.physicalTime, time=heartTime(stamp), bpm=integer(beatsPerMinute)
+    valid(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(stamp) && isoTime(time).slice(0,19)===stamp.slice(0,19))
+    valid(time>=start && time<end && bpm>=1 && bpm<=300)
+    valid(!samples.has(time) || samples.get(time)===bpm)
+    samples.set(time,bpm)
+  }
+  if (!samples.size) {
+    result.heartRateStatus='No heart-rate samples in the main sleep interval.'
+    return
+  }
+  const byStage={}, buckets=new Map()
+  let index=0, lowest=Infinity, lowestAt
+  for (const [time,bpm] of [...samples].sort((a,b)=>a[0]-b[0])) {
+    if (bpm<lowest) { lowest=bpm; lowestAt=isoTime(time) }
+    const slot=start+Math.floor((time-start)/300000)*300000
+    if (!buckets.has(slot)) buckets.set(slot,{})
+    addSample(buckets.get(slot),{bpm})
+    while (index<stages.length && time>=stages[index].end) index++
+    if (stages[index]?.start<=time) addSample(byStage,{[stages[index].type]:bpm})
+  }
+  row.overnightHeartRate={lowestBpm:lowest,lowestAt,byStage,
+    fiveMinuteMeans:[...buckets].map(([time,{bpm}])=>({start:isoTime(time),meanBpm:bpm.mean,count:bpm.count}))}
+}
+
 async function detail(p,kind,token,request,signal,archive) {
   const parser=detailParser(p,kind,archive)
   for await (const point of pages(p,token,kind,request,signal)) parser.add(point)
-  return parser.finish()
+  const result=parser.finish()
+  if (kind==='sleep' && p.detail==='timelineAndHeartRate') {
+    try { await overnight(p,result,token,request,signal) }
+    catch {
+      signal.throwIfAborted()
+      result.heartRateStatus='Heart rate unavailable. Sleep timeline retained.'
+    }
+  }
+  return result
 }
 
 function detailParser(p,kind,archive) {
@@ -139,8 +230,9 @@ function detailParser(p,kind,archive) {
     else if (sampleTypes.has(kind)) date=localTime(v.sampleTime?.physicalTime,v.sampleTime?.utcOffset).slice(0,10)
     else {
       const i=v.interval
-      start=localTime(i?.startTime,i?.startUtcOffset)
-      end=localTime(i?.endTime,i?.endUtcOffset)
+      const detailed=kind==='sleep' && Boolean(p.detail && p.detail!=='summary')
+      start=localTime(i?.startTime,i?.startUtcOffset,detailed)
+      end=localTime(i?.endTime,i?.endUtcOffset,detailed)
       date=(kind==='sleep'?end:start).slice(0,10)
     }
     valid(p.dates.includes(date))
@@ -149,22 +241,32 @@ function detailParser(p,kind,archive) {
       seen.add(date)
       if (empty) return
     } else if (!sampleTypes.has(kind)) {
-      const id=point.dataPointName||point.name||v.interval.startTime+'/'+v.interval.endTime
+      const id=kind==='sleep' ? sleepKey(point) : point.dataPointName||point.name||v.interval.startTime+'/'+v.interval.endTime
       if (seen.has(id)) return
       seen.add(id)
     }
+    const values=kind==='irregular-rhythm-notification'?{}:project(kind,v)
+    if (kind==='sleep' && p.detail && p.detail!=='summary') values.timeline=sleepTimeline(v)
+    if (kind==='respiratory-rate-sleep-summary') {
+      if (!Object.keys(values).length) return
+      const time=localTime(v.sampleTime.physicalTime,v.sampleTime.utcOffset,true)
+      const signature=JSON.stringify([time,values])
+      if (seen.has(signature)) return
+      seen.add(signature)
+      if (p.includeSampleTimes) values.sampleTime=time
+    }
     if (archive && sampleTypes.has(kind)) {
-      archive.push({kind,time:v.sampleTime.physicalTime,offset:v.sampleTime.utcOffset,...project(kind,v)})
+      archive.push({kind,time:v.sampleTime.physicalTime,offset:v.sampleTime.utcOffset,...values})
     }
     if (archive && kind==='irregular-rhythm-notification') archive.push({kind,start,end})
     if (['oxygen-saturation','heart-rate-variability','irregular-rhythm-notification'].includes(kind)) {
       if (!totals.has(date)) totals.set(date,{})
       const day=totals.get(date)
       if (kind==='irregular-rhythm-notification') day.notifications=(day.notifications??0)+1
-      else addSample(day,project(kind,v))
+      else addSample(day,values)
     } else {
-      const values=project(kind,v)
-      if (JSON.stringify(values)!=='{}') records.push({date,...(start && {start,end}),...values})
+      if (kind==='sleep' || kind==='daily-oxygen-saturation' || JSON.stringify(values)!=='{}')
+        records.push({date,...(start && {start,end}),...values})
     }
   }
   function finish() {
@@ -194,6 +296,11 @@ export async function readDetails(p,token,request,signal,archive) {
   return results
 }
 
+function sleepKey(point) {
+  const {startTime,endTime}=point.sleep.interval
+  return JSON.stringify([point.dataPointName||point.name,startTime,endTime])
+}
+
 export async function readHealth(p, token, request = fetch, signal = new AbortController().signal) {
   if (p.group) return readDetails(p,token,request,signal)
   const rows = new Map(p.dates.map(date => [date,{date,...(p.steps && {steps:null}),...(p.sleep && {sleepMinutes:null})}]))
@@ -212,7 +319,7 @@ export async function readHealth(p, token, request = fetch, signal = new AbortCo
       const {interval,summary} = point.sleep
       const date = localTime(interval?.endTime,interval?.endUtcOffset).slice(0,10)
       valid(rows.has(date))
-      const key = point.dataPointName || JSON.stringify([interval.startTime,interval.endTime])
+      const key = sleepKey(point)
       if (seen.has(key)) continue
       seen.add(key)
       if (summary?.minutesAsleep == null) incomplete.add(date)
@@ -231,12 +338,22 @@ export function report(p,rows,demo = false) {
     'Missing = —' + (p.includeToday ? ' • Today may be incomplete' : '')]
   if (p.group) {
     lines.push(p.group+' • '+p.start+' through '+p.dates.at(-1)+'. Missing days and fields are unknown.')
-    if (p.group==='sleep') lines.push('Sessions by local wake date. Stage minutes come from Google.')
+    if (p.group==='sleep') {
+      lines.push('Sessions by local wake date. Google zeros for latency or time after waking do not prove an immediate transition. Sleep efficiency uses the recorded sleep period only.')
+      if (p.detail && p.detail!=='summary') lines.push('Timestamps include UTC offsets. Brief awakenings can overlap stages. Empty lists mean no segments supplied. Specific device unknown.')
+    }
+    if (p.group==='recovery') lines.push('Multiple respiratory observations may occur on one date. Use daily-respiratory-rate for the daily value. Google supplies SpO2 confidence bounds and historical standard deviation.')
     if (p.group==='fitness') lines.push('VO2 max in mL/kg/min.')
     if (p.group==='rhythm') lines.push('Notification records only. Absence of records cannot rule out a condition.')
-    for (const {kind,records,error} of rows) {
+    if (p.detail==='timelineAndHeartRate') lines.push('Heart rate covers the main session including awake periods. UTC five-minute bins start at bedtime. Gaps are omitted. Stage statistics use primary stages only.')
+    for (const {kind,records,error,heartRateStatus} of rows) {
       lines.push(kind+(error?' • unavailable ('+error+')':!records.length?' • no wearable records':''))
+      if (heartRateStatus) lines.push(heartRateStatus)
       if (!error) for (const row of records) lines.push(JSON.stringify(row,(_,v)=>typeof v==='number'?Number(v.toFixed(4)):v))
+      if (!error && ['sleep','daily-oxygen-saturation'].includes(kind)) {
+        const missing=p.dates.filter(d=>!records.some(r=>r.date===d))
+        if (missing.length) lines.push('No '+kind+' record for '+missing.join(', ')+'. Cause unknown.')
+      }
     }
     return lines.join('\n')
   }

@@ -93,6 +93,8 @@ export function session(path,recipient,{ask=confirm,auth=login,read=readHealth,c
   return async (p,signal) => {
     const metrics = p.group ? 'the '+p.group+' report' : [p.steps && 'steps (activity permission)',p.sleep && 'sleep'].filter(Boolean).join(' and ')
     const notice = 'Read '+metrics+' from Google Health for '+p.start+' through '+p.dates.at(-1)+'?\n\n'+
+      (p.detail==='timelineAndHeartRate'?'Includes sleep segments and overnight heart rate. ':p.detail==='timeline'?'Includes sleep segments. ':'')+
+      (p.includeSampleTimes?'Includes respiratory timestamps. ':'')+
       'Google and Fitbit wearables only. The bridge checks profile linkage and prepares a local fitness report. '+
       'No disk cache. The access token stays in memory for up to 15 minutes. '+
       (check ? 'Only connection and record availability will print. Values stay in a local dialog.' :

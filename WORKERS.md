@@ -2,6 +2,8 @@
 
 Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all eight reports**, including heart and rhythm data, for 1–14 days at a time.
 
+Keys also permit [optional sleep details](README.md#optional-sleep-detail) when explicitly requested in the tool arguments. Existing keys can use those options after deployment. There is no separate approval screen on the Worker.
+
 ## Connect
 
 For an existing deployment, use the HTTPS URL printed by Wrangler with `/mcp` appended. For a new deployment, [prepare the Worker](#deploy-a-worker) first. Give each assistant a different key. Keep keys out of chat, URLs, screenshots, Git and shared workspaces.
@@ -40,6 +42,8 @@ If a client asks for JSON, this illustrates the connection. The placeholder is n
 2. In one authorized client at a time, check for [eight live tools](README.md#choose-a-report). Discovery alone makes no Google request.
 3. In a new private conversation, ask “Use only Fitbit Air's google_wearable_summary with days 1, metric both and includeToday false. Tell me whether yesterday has both values without showing the numbers.” Confirm the client actually invoked the tool. A missing day may simply lack wearable data.
 4. For a nightly check, request `google_wearable_sleep` with `days: 2` and `includeToday: true`. Compare the main sessions by wake date and keep naps separate. Check that the scheduled run itself finishes in the assistant.
+
+After deploying a version with sleep detail, refresh tool discovery. Verify the default report excludes `timeline` and `overnightHeartRate`. Only with permission, test a single wake date with the [opt-in arguments](README.md#optional-sleep-detail). Overnight processing can exceed the Free CPU limit for dense recordings. If it fails, try the timeline alone and review the invocation outcome.
 
 ### Investigate missing results
 

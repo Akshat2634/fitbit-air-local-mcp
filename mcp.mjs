@@ -22,7 +22,12 @@ const reports=new Map(Object.entries(descriptions).map(([group,description])=>[
     name:'google_wearable_'+group,
     description:'On explicit request, read Google and Fitbit wearable records. '+description+' Never merge with Apple Health.',
     annotations:tool.annotations,
-    inputSchema:{type:'object',additionalProperties:false,properties:{days,includeToday}}
+    inputSchema:{type:'object',additionalProperties:false,properties:{days,includeToday,
+      ...(group==='sleep' && {detail:{type:'string',enum:['summary','timeline','timelineAndHeartRate'],default:'summary',
+        description:'Explicit requests only. Timeline includes stage and awakening times for up to 7 dates. With heart rate, set days to 1 for the main sleep session.'}}),
+      ...(group==='recovery' && {includeSampleTimes:{type:'boolean',default:false,
+        description:'Only when asked, include respiratory observation timestamps with offsets.'}})
+    }}
   }}
 ]))
 const tools=[tool,...Array.from(reports.values(),r=>r.tool)]

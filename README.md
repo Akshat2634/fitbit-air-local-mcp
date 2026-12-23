@@ -73,7 +73,7 @@ For the saved copy in a fresh paired session, ask “Use only google_wearable_of
 
 ## Choose a report
 
-Each live tool reads **1–14 days** on demand with `days` (default 7) and `includeToday` (default true). Use false for completed dates. The original summary also accepts `metric` (steps, sleep or both). For a first comparison, try “Use google_wearable_recovery and google_wearable_sleep for the last three completed days. Compare nightly HRV and sleep stages. Mark missing values as unknown.”
+By default, each live tool can read **1–14 days** on demand with `days` (default 7) and `includeToday` (default true). Use false for completed dates. The original summary also accepts `metric` (steps, sleep or both). For a first comparison, try “Use google_wearable_recovery and google_wearable_sleep for the last three completed days. Compare nightly HRV and sleep stages. Mark missing values as unknown.”
 
 | Tool | What it reports |
 | --- | --- |
@@ -81,12 +81,28 @@ Each live tool reads **1–14 days** on demand with `days` (default 7) and `incl
 | `google_wearable_activity` | Steps, distance, active minutes by intensity, active zone minutes, total and active calories, sedentary time, floors and elevation gain |
 | `google_wearable_workouts` | Local session times, exercise type, active duration, energy, distance, pace, speed, steps, heart rate, zone time, mobility fields and swim lengths or strokes where recorded |
 | `google_wearable_fitness` | Daily, measured and running VO₂ max (mL/kg/min), estimation flag and fitness level |
-| `google_wearable_sleep` | Sessions by wake date, local start and end times, nap and main sleep flags, time asleep and awake, latency, stage minutes and counts, brief awakenings and out-of-bed counts |
+| `google_wearable_sleep` | Sessions by wake date, local start and end times, nap and main sleep flags, time asleep and awake, recorded latency, efficiency, stage minutes and counts, brief awakenings and out-of-bed counts. Optional stage timeline and overnight heart rate |
 | `google_wearable_heart` | Daily minimum, mean, maximum and resting heart rate, zone thresholds, time and calories |
 | `google_wearable_recovery` | Daily HRV, oxygen saturation and breathing, breathing by sleep stage, nightly skin temperature and change from baseline. Sensor summaries include count, mean, minimum and maximum where data exists. |
 | `google_wearable_rhythm` | Daily counts of recorded irregular rhythm notifications only. Missing records cannot establish the absence of a condition. |
 
-These reports cover [Google's 23 documented Fitbit Air data types](https://developers.google.com/health/data-types/device-compatibility) and five related wearable queries for active energy, altitude, daily zone boundaries, time in zones and calories in zones. This is summary access. The bridge excludes raw heartbeats, GPS routes, notes, device IDs and sleep stage timelines. Proprietary app scores such as Sleep Score, Readiness and Resilience are not in the [Air API list](https://developers.google.com/health/data-types). No replacement scores are inferred. The bridge also omits standalone activity-level intervals and beta speed samples. Workouts can still include an average speed. Heart rate is a daily summary, not a live stream.
+These reports cover [Google's 23 documented Fitbit Air data types](https://developers.google.com/health/data-types/device-compatibility) and five related wearable queries for active energy, altitude, daily zone boundaries, time in zones and calories in zones. The bridge excludes individual heart-rate samples, GPS routes, notes and device IDs from its output. Proprietary app scores such as Sleep Score, Readiness and Resilience are not in the [Air API list](https://developers.google.com/health/data-types). No replacement scores are inferred. The bridge also omits standalone activity-level intervals and beta speed samples. Workouts can still include an average speed. The heart report gives daily statistics.
+
+### Optional sleep detail
+
+The live sleep tool defaults to `detail: "summary"`. Assistants with an existing key can request more detail by setting the options below. Use a private chat. Paired and hosted connections do not prompt again. Offline sync keeps the summary format.
+
+| Ask for | MCP tool and arguments |
+| --- | --- |
+| This week's stages and awakening times through today | `google_wearable_sleep` with `{"days":7,"includeToday":true,"detail":"timeline"}` |
+| Sleep ending today with overnight heart rate | `google_wearable_sleep` with `{"days":1,"includeToday":true,"detail":"timelineAndHeartRate"}` |
+| Timestamps for separate breathing observations | `google_wearable_recovery` with `{"days":7,"includeSampleTimes":true}` |
+
+- **Timing.** The [sleep API](https://developers.google.com/health/data-types/sleep) supplies intervals. The timeline preserves each recorded UTC offset, including changes during a session. An offset does not identify a city or a specific device. Brief awakenings can overlap primary stages. Do not add them to the stage durations. Empty arrays mean no segments supplied. The bridge does not invent fixed-length epochs.
+- **Latency and efficiency.** Google may supply zeros for time to fall asleep and time after waking. These alone cannot establish the actual transitions. Missing fields remain absent. Efficiency is minutes asleep divided by minutes in the recorded sleep period, expressed as a percentage. It cannot measure time in bed outside that interval.
+- **Heart rate.** Specify one wake date. Only a single identifiable main session qualifies. Results include the minimum and first time observed, primary stage statistics, and five-minute sample means starting at session onset. Times for these heart statistics are UTC. Awake periods count. There is no interpolation. A missing sensor result leaves a status alongside the timeline.
+- **Recovery.** Different observation times can share a date and Google identifier. Only identical readings with the same timestamp and offset collapse. Use the daily breathing record for a single daily value. Daily oxygen statistics and sample aggregates are separate. Google supplies the bounds and historical standard deviation. A missing daily record cannot establish why data is absent.
+- **Other fields.** The bridge cannot provide sleep sounds, snoring, a sleep target or sleep debt from these wearable records.
 
 Detailed reports group records under their Google data type. Sleep uses the wake date, workouts their start date, samples their recorded local offset, and rollups Google's civil dates. Oxygen bounds are confidence bounds. Active calories overlap total calories. Do not add them. “No wearable records” means the filtered query succeeded without matching values. “Unavailable” means a read or validation failed. A report with all queries failed returns a tool error.
 
