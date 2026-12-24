@@ -18,7 +18,7 @@ function midnight(date) {
 
 export function plan(args = {}, now = new Date(), group, timeZone) {
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
-      Object.keys(args).some(k => !['days','metric','includeToday','endDate'].includes(k) &&
+      Object.keys(args).some(k => !['days','metric','includeToday','endDate','timeZone'].includes(k) &&
         !(group==='sleep' && k==='detail') && !(group==='recovery' && k==='includeSampleTimes')))
     throw new BridgeError('Invalid arguments.')
   if (group!==undefined && (typeof group!=='string' || (!Object.hasOwn(groups,group) && group!=='data_quality') || Object.hasOwn(args,'metric')))
@@ -35,6 +35,14 @@ export function plan(args = {}, now = new Date(), group, timeZone) {
     throw new BridgeError('Choose steps, sleep or both, and 1 to 14 days.')
   // Anchor today to the local calendar. Date-only arithmetic must survive DST.
   // Workers run on UTC even when the owner lives in a different time zone.
+  // A caller in another zone (owner travelling) may override the configured
+  // calendar. It only shifts which local dates are queried, never the source.
+  if (args.timeZone!==undefined) {
+    if (typeof args.timeZone!=='string' || !args.timeZone) throw new BridgeError('Choose a valid IANA timeZone.')
+    try { new Intl.DateTimeFormat('en',{timeZone:args.timeZone}) }
+    catch { throw new BridgeError('Choose a valid IANA timeZone.') }
+    timeZone=args.timeZone
+  }
   const today = timeZone ? new Intl.DateTimeFormat('sv-SE',{timeZone}).format(now)
     : iso(new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())))
   if (endDate!==undefined) {

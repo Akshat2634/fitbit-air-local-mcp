@@ -84,7 +84,7 @@ const tool = {
 }
 ```
 
-First check that discovery lists nine read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the connection check in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers.
+First check that discovery lists nine read-only tools. The Responses API example deliberately limits access to the original summary. Add only the desired [report names](README.md#choose-a-report) to `allowed_tools`. With consent, try the connection check in the README. Compare completed dates in Google Health, accounting for naps, device filtering and time zones. The server accepts backend requests only and rejects browser Origin headers. Each key is rate-limited to 60 tool calls per minute per instance (HTTP 429 with `Retry-After` beyond that), and callers may pass a `timeZone` argument to override the configured calendar zone when travelling; both behave as on Workers.
 
 ## Renew or stop
 

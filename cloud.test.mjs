@@ -7,6 +7,8 @@ import {createServer} from 'node:http'
 import {cloudServer,workerHandler} from './cloud.mjs'
 import {current} from './mcp.mjs'
 
+// Rate-limit counters are module-global keyed by digest, so tests sharing
+// these keys also share a 60/min tools/call budget within this process.
 const keys=[randomBytes(32).toString('hex'),randomBytes(32).toString('hex')]
 const env={
   CLOUD_GRANT:JSON.stringify({client_id:'fake.apps.googleusercontent.com',client_secret:'dummy',refresh_token:'example'}),
@@ -43,6 +45,26 @@ test('a warm Worker rejects a revoked key, does not follow redirects and fails c
   bindings.CLOUD_GRANT=''
   assert.equal((await send()).status,503)
   assert.equal(calls,1)
+})
+
+test('per-key rate limit returns 429 with Retry-After and does not affect other keys',async t=>{
+  const key=randomBytes(32).toString('hex')
+  const server=cloudServer({...env,MCP_KEY_HASHES:[key,keys[1]].map(k=>createHash('sha256').update(k).digest('hex')).join(':')},()=>{throw Error()})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>server.close())
+  const send=k=>fetch('http://127.0.0.1:'+server.address().port+'/mcp',{
+    method:'POST',headers:{authorization:'Bearer '+k,'content-type':'application/json'},
+    body:JSON.stringify(call)})
+  const list=()=>fetch('http://127.0.0.1:'+server.address().port+'/mcp',{
+    method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},
+    body:JSON.stringify(rpc('tools/list'))})
+  for (let i=0;i<61;i++) assert.equal((await list()).status,200)
+  for (let i=0;i<60;i++) assert.equal((await send(key)).status,200)
+  const limited=await send(key)
+  assert.equal(limited.status,429)
+  assert.ok(Number(limited.headers.get('retry-after'))>=1)
+  assert.equal((await send(keys[1])).status,200)
 })
 
 test('startup fails closed without valid secrets or bearer digests',()=>{

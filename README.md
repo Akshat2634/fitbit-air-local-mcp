@@ -30,7 +30,7 @@ The Worker checks the assistant's key, requests records from Google Health and r
 
 ## Choose a report
 
-Request **1–14 days** per call. The default window covers seven dates including today. Use `includeToday: false` for completed dates. Sleep is grouped by wake date, so include today to see a session that ended this morning.
+Request **1–14 days** per call. The default window covers seven dates including today. Use `includeToday: false` for completed dates. Sleep is grouped by wake date, so include today to see a session that ended this morning. Pass `timeZone` (an IANA name such as `America/Los_Angeles`) to anchor the calendar window to where you are when travelling; it defaults to the configured zone and only shifts which local dates are queried.
 
 | Tool | What it reports |
 | --- | --- |

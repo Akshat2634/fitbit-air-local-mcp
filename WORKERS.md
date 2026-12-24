@@ -2,7 +2,7 @@
 
 Use a personal account for this single-owner [MCP bridge](ARCHITECTURE.md). It reads Google Health when a client asks, with no Mac or report database required. Each key allows repeated access to **all nine live tools**, including heart and rhythm data, for 1–14 days at a time across all available history.
 
-Keys also permit [optional sleep details](README.md#optional-sleep-detail) when explicitly requested in the tool arguments. Existing keys can use those options after deployment. There is no separate approval screen on the Worker.
+Keys also permit [optional sleep details](README.md#optional-sleep-detail) when explicitly requested in the tool arguments. Existing keys can use those options after deployment. There is no separate approval screen on the Worker. Each key is rate-limited to 60 tool calls per minute per Worker isolate (HTTP 429 with `Retry-After` beyond that); the limit is best-effort and bounds quota burn from a leaked key rather than acting as a hard cap.
 
 ## Connect
 
@@ -80,7 +80,7 @@ Cloudflare processes the requests and Google responses. Assistants may retain re
 | --- | --- |
 | `CLOUD_GRANT` (secret) | The whole grant JSON encoded as a string. It includes the separate Google client ID, client secret and refresh token. |
 | `MCP_KEY_HASHES` (secret) | Colon-separated lowercase SHA-256 hex digests. Hash each 64-character key as text without a newline. Store only the digests on the Worker. |
-| `TZ` (configuration) | Calendar time zone for live queries. This is a public configuration value in the repository. |
+| `TZ` (configuration) | Default calendar time zone for live queries. This is a public configuration value in the repository. A caller may override it per request with the `timeZone` argument when travelling, so no redeploy is needed. |
 
 ## Rotate or stop access
 

@@ -6,6 +6,28 @@ import {dispatch,current,legacy} from './mcp.mjs'
 import {report,readWithGrant} from './health.mjs'
 
 // Single owner. Each client gets its own random key. Only digests reach the server.
+// Best-effort per-key rate limit. State is isolate-local, so a distributed
+// caller can exceed it; it bounds quota burn from one leaked key, nothing more.
+const RATE_LIMIT=60, RATE_WINDOW_MS=60000, rateWindows=new Map()
+function rateLimited(digest,now=Date.now()) {
+  const id=digest.toString('hex')
+  let window=rateWindows.get(id)
+  if (!window || now-window.start>=2*RATE_WINDOW_MS) window={start:now,count:0,previous:0}
+  else if (now-window.start>=RATE_WINDOW_MS)
+    window={start:window.start+RATE_WINDOW_MS,count:0,previous:window.count}
+  rateWindows.set(id,window)
+  // Weight the previous window by its remaining overlap so a burst cannot
+  // double the budget across a window boundary.
+  const estimate=window.previous*(1-(now-window.start)/RATE_WINDOW_MS)+window.count
+  if (estimate>=RATE_LIMIT) {
+    // Seconds until the weighted estimate drops below the limit.
+    const decay=window.previous>0 ? (estimate-RATE_LIMIT+1)/window.previous*RATE_WINDOW_MS/1000
+      : (window.start+RATE_WINDOW_MS-now)/1000
+    return Math.max(1,Math.ceil(decay))
+  }
+  window.count++
+  return 0
+}
 export function cloudServer(env,request=fetch) {
   return createServer({requestTimeout:15000,maxHeaderSize:16384},cloudHandler(env,request))
 }
@@ -75,6 +97,15 @@ function cloudHandler(env,request) {
           (version===current && (headers['mcp-method']!==msg?.method ||
           (msg?.method==='tools/call' && headers['mcp-name']!==msg?.params?.name)))))
         return fail(-32020,'Header mismatch')
+      // Tool calls are the only requests that can reach Google, so only
+      // they consume the budget; protocol errors above stay diagnostic.
+      if (msg?.method==='tools/call') {
+        const retryAfter=rateLimited(digest)
+        if (retryAfter) {
+          res.setHeader('Retry-After',String(retryAfter))
+          return send(429)
+        }
+      }
       const reply=await dispatch(msg,read,controller.signal,false,undefined,env.TZ)
       if (controller.signal.aborted) return
       if (!reply) return send(202)
