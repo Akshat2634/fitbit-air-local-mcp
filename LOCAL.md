@@ -102,7 +102,7 @@ Fitbit Air Local MCP is an independent personal prototype. Google has not verifi
 
 The bridge checks Google Health linkage at sign-in. It processes identifiers, intervals and sleep stages in memory. Detailed reports can include session timing and rhythm notification counts. Live reads keep no cache. Offline copies are opt-in and independent. The [iPhone app](iOS/README.md#privacy-and-removal) has its own encrypted storage. The Mac viewer stores the encrypted snapshot (`wearables.sealed`, AES-256-GCM bound to the local Keychain grant) and an optional AES-256 password-protected `Fitbit Air.pdf` in the private runtime directory. Use FileVault and keep this directory out of cloud sync. Any program able to read your Keychain grant and local files can also read the snapshot. Keep the app private while open.
 
-- Without an explicit `endDate`, live reports end today or yesterday in the configured time zone. Steps use civil dates. Sleep includes naps assigned by local wake date using each record's offset.
+- Without an explicit `endDate`, live reports end today or yesterday in the local calendar, or the caller-supplied `timeZone` when passed. Steps use civil dates. Sleep includes naps assigned by local wake date using each record's offset.
 - A dash means unknown. Zero remains zero. Recent syncs can change the numbers. Check a completed day against the same source if totals differ.
 - Google’s wearable filter can include other devices such as Pixel Watches. It cannot prove every record came from one Air. No fallback to broader sources occurs.
 

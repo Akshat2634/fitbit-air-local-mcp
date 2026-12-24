@@ -14,3 +14,6 @@ xcuserdata/
 *.xcuserstate
 DerivedData/
 !iOS/Assets.xcassets/**/Contents.json
+
+!package.json
+!package-lock.json

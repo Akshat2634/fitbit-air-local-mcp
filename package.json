@@ -1,0 +1,14 @@
+{
+  "name": "fitbit-air-local-mcp",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only Fitbit Air MCP for Google Health steps and sleep.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node bridge.mjs demo"
+  }
+}

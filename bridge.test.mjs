@@ -22,6 +22,15 @@ test('dates and permission boundaries',()=>{
   assert.deepEqual(plan({metric:'steps'}).scopes,['https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly'])
 })
 
+test('per-request timeZone overrides the configured calendar for travel',()=>{
+  const instant=new Date('2026-12-21T19:00:00Z')
+  assert.equal(plan({days:1,includeToday:false},instant,'sleep','Asia/Kolkata').start,'2026-12-21')
+  assert.equal(plan({days:1,includeToday:false,timeZone:'America/Los_Angeles'},instant,'sleep','Asia/Kolkata').start,'2026-12-20')
+  assert.equal(plan({days:1,timeZone:'UTC'},instant).dates.at(-1),'2026-12-21')
+  for (const timeZone of ['Mars/Olympus','',42,null])
+    assert.throws(()=>plan({days:1,timeZone},instant),/IANA timeZone/)
+})
+
 test('read API, pagination, no mixing, null vs zero, travel, naps and duplicate records',async()=>{
   let calls = 0
   const main = sleep('private-name','2025-12-31T22:20:00Z','19800s','409')
